@@ -371,7 +371,7 @@
       { k: 'servicioStps', t: 'Servicio STPS', tipo: 'select', opciones: SERVICIOS_STPS },
       { k: 'descripcion', t: 'Descripción', tipo: 'textarea', ancho: true }
     ];
-    if (Datos.esDirectora()) campos.push({ k: 'precio', t: 'Precio total del servicio', tipo: 'moneda', ayuda: 'Privado: solo lo ve la Directora.' }, { k: 'requiereFactura', t: 'El cliente requiere factura', tipo: 'check' });
+    if (Datos.esDirectora() && DB.cobros) campos.push({ k: 'precio', t: 'Precio total del servicio', tipo: 'moneda', ayuda: 'Privado: solo lo ve la Directora.' }, { k: 'requiereFactura', t: 'El cliente requiere factura', tipo: 'check' });
     const d = s ? (s.datos || {}) : {};
     const cobro = s && DB.cobros ? (DB.cobros.find(c => c.id === s.id) || {}) : {};
     const val = s ? Object.assign({ tipo: s.tipo, ejercicio: s.ejercicio, modalidad: s.modalidad }, d, { precio: cobro.precio, requiereFactura: cobro.requiereFactura }) : { tipo: 'PIPC', ejercicio: estado.ejercicio, modalidad: inm.riesgo || 'ordinario', numSimulacros: 1, numCursos: 0 };
@@ -388,7 +388,7 @@
       }
       const obj = Object.assign({ inmuebleId, etapas: {} }, s || {}, { tipo: v.tipo, ejercicio: +v.ejercicio, modalidad: v.tipo === 'PIPC' ? v.modalidad : '', datos });
       const g = await guardar('servicios', obj, 'Servicio guardado');
-      if (Datos.esDirectora() && (v.precio !== '' || v.requiereFactura || cobro.id)) {
+      if (Datos.esDirectora() && DB.cobros && (v.precio !== '' || v.requiereFactura || cobro.id)) { // sin los pagos cargados no se toca el precio
         await guardar('cobros', Object.assign({ movimientos: [] }, cobro, { id: g.id, precio: +v.precio || 0, requiereFactura: !!v.requiereFactura }));
       }
       if (!s) location.hash = '#/servicio/' + g.id;
@@ -448,6 +448,45 @@
     }, ev ? { borrar: async () => { await borrar('eventos', ev.id, 'Eliminado'); } } : null);
   }
 
+  /* ---------- Eventos propios del calendario (reuniones, visitas, trámites…) ---------- */
+  const TIPOS_AGENDA = ['Reunión', 'Visita a cliente', 'Junta interna', 'Trámite o gestión', 'Entrega', 'Personal', 'Otro'];
+  const agendaLista = () => DB.agenda || [];
+  const horaAgenda = a => a.todoDia ? 'Todo el día' : (a.hora || '') + (a.horaFin ? '–' + a.horaFin : '') + ' h';
+  function formAgenda(a, fechaSugerida) {
+    const clientes = (DB.clientes || []).slice().sort((x, y) => nombreCli(x).localeCompare(nombreCli(y)));
+    const campos = [
+      { k: 'titulo', t: 'Evento', req: true, ancho: true, ayuda: 'Por ejemplo: Reunión con el administrador, entrega de PIPC, junta de equipo.' },
+      { k: 'tipo', t: 'Tipo', tipo: 'select', opciones: TIPOS_AGENDA },
+      { k: 'fecha', t: 'Fecha', tipo: 'date', req: true },
+      { k: 'todoDia', t: 'Todo el día (sin hora)', tipo: 'check', ancho: true },
+      { k: 'hora', t: 'Hora de inicio', tipo: 'time' },
+      { k: 'horaFin', t: 'Hora de término', tipo: 'time' },
+      { k: 'lugar', t: 'Lugar', ancho: true },
+      { k: 'responsable', t: 'Quién asiste', lista: listaResponsables() },
+      { k: 'clienteId', t: 'Cliente (opcional)', tipo: 'select', opciones: [{ v: '', t: '— Ninguno —' }].concat(clientes.map(c => ({ v: c.id, t: nombreCli(c) }))) },
+      { k: 'notas', t: 'Notas', tipo: 'textarea', ancho: true }
+    ];
+    const val = a || { fecha: fechaSugerida || hoyISO(), hora: '10:00', horaFin: '11:00', tipo: 'Reunión', responsable: (Datos.usuario() || {}).nombre || '' };
+    formulario((a ? 'Editar evento' : 'Nuevo evento') + ' del calendario', campos, val, async d => {
+      if (!d.todoDia && !d.hora) return { error: 'Indique la hora de inicio o marque «Todo el día».' };
+      if (!d.todoDia && d.horaFin && d.horaFin <= d.hora) return { error: 'La hora de término debe ser después de la de inicio.' };
+      if (d.todoDia) { d.hora = ''; d.horaFin = ''; }
+      await guardar('agenda', Object.assign({}, a || {}, d), a ? 'Evento actualizado' : 'Evento agregado al calendario');
+    }, Object.assign({
+      alAbrir: () => {
+        const ajustar = () => { const t = $('#f_todoDia').checked; ['hora', 'horaFin'].forEach(k => { $('#f_' + k).closest('.campo').hidden = t; }); };
+        $('#f_todoDia').addEventListener('change', ajustar); ajustar();
+      }
+    }, a ? { borrar: async () => { await borrar('agenda', a.id, 'Evento eliminado'); }, borrarPregunta: '¿Eliminar el evento «' + a.titulo + '» del calendario?' } : {}));
+  }
+  function htmlAgendaFila(a) {
+    const cl = a.clienteId ? porId('clientes', a.clienteId) : null;
+    return '<div class="fila clic" data-acc="agenda" data-id="' + a.id + '"><div style="width:6px;align-self:stretch;border-radius:3px;background:var(--morado)"></div>' +
+      '<div class="crece"><b>' + esc(a.titulo) + '</b> <span class="etiqueta" style="background:var(--morado)">' + esc(a.tipo || 'Evento') + '</span>' +
+      '<div class="sub">' + esc(fechaLarga(a.fecha)) + ', ' + esc(horaAgenda(a)) + (a.lugar ? ' · ' + esc(a.lugar) : '') + (cl ? ' · ' + esc(nombreCli(cl)) : '') + (a.responsable ? ' · Asiste: ' + esc(a.responsable) : '') + '</div>' +
+      (a.notas ? '<div class="sub" style="white-space:pre-line;margin-top:3px">' + esc(a.notas.length > 200 ? a.notas.slice(0, 200) + '…' : a.notas) + '</div>' : '') + '</div></div>';
+  }
+
   /* ======================= Vistas ======================= */
   const RUTAS = {
     panel: vistaPanel, clientes: vistaClientes, cliente: vistaCliente, inmueble: vistaInmueble, servicio: vistaServicio,
@@ -466,9 +505,35 @@
     const b = $('#burbujaAvisos'); b.textContent = nUrg; b.hidden = !nUrg;
     const scroll = window.scrollY;
     const html = RUTAS[r.nombre](r.id);
-    $('#principal').innerHTML = html;
+    ponerHtml($('#principal'), html);
     if (pintar._ultima === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
     pintar._ultima = location.hash;
+  }
+  /**
+   * Cambia el contenido sin quitar de la página el campo que tiene el cursor
+   * (si se quitara, en el celular se cierra el teclado y se pierde lo que se escribe).
+   */
+  function ponerHtml(caja, html) {
+    const act = document.activeElement;
+    if (!act || !act.id || act === document.body || !caja.contains(act) || !/^(INPUT|TEXTAREA|SELECT)$/.test(act.tagName)) { caja.innerHTML = html; return; }
+    const nueva = document.createElement('div'); nueva.innerHTML = html;
+    const gemelo = nueva.querySelector('#' + CSS.escape(act.id));
+    const cadena = []; for (let x = act; x && x !== caja; x = x.parentNode) cadena.unshift(x);
+    const cadenaN = []; for (let x = gemelo; x && x !== nueva; x = x.parentNode) cadenaN.unshift(x);
+    if (!gemelo || cadena.length !== cadenaN.length || cadena.some((x, k) => x.tagName !== cadenaN[k].tagName)) { caja.innerHTML = html; return; }
+    let viejo = caja, nuevo = nueva;
+    cadena.forEach((vivo, k) => {
+      const par = cadenaN[k];
+      // quita lo viejo alrededor del camino y pone lo nuevo en el mismo orden
+      Array.from(viejo.childNodes).forEach(n => { if (n !== vivo) viejo.removeChild(n); });
+      let antes = true;
+      Array.from(nuevo.childNodes).forEach(n => {
+        if (n === par) { antes = false; return; }
+        if (antes) viejo.insertBefore(n, vivo); else viejo.appendChild(n);
+      });
+      if (vivo !== act) { Array.from(vivo.attributes).forEach(a => { if (!par.hasAttribute(a.name)) vivo.removeAttribute(a.name); }); Array.from(par.attributes).forEach(a => { if (vivo.getAttribute(a.name) !== a.value) vivo.setAttribute(a.name, a.value); }); }
+      viejo = vivo; nuevo = par;
+    });
   }
   function titulo(t) { $('#titulo').textContent = t; document.title = t + ' · Cerebro Grupo VIME'; }
 
@@ -504,7 +569,9 @@
     const serv = DB.servicios.filter(s => +s.ejercicio === anio && !s.archivado);
     const avisos = calcularAvisos(DB, hoy, Datos.esDirectora());
     const wa = avisosWhatsApp(DB, hoy);
-    const prox = DB.eventos.filter(e => !e.cancelado && e.fecha >= hoy && e.fecha <= sumarDias(hoy, 14)).sort((a, b) => (a.fecha + a.hora).localeCompare(b.fecha + b.hora));
+    const prox = DB.eventos.filter(e => !e.cancelado && e.fecha >= hoy && e.fecha <= sumarDias(hoy, 14)).map(e => ({ k: e.fecha + e.hora, h: htmlEventoFila(e, true) }))
+      .concat(agendaLista().filter(x => x.fecha >= hoy && x.fecha <= sumarDias(hoy, 14)).map(x => ({ k: x.fecha + (x.hora || '00:00'), h: htmlAgendaFila(x) })))
+      .sort((a, b) => a.k.localeCompare(b.k));
     const u = Datos.usuario();
     return '<h2 style="margin-bottom:14px">Buen día, ' + esc(u.nombre) + '</h2>' +
       '<div class="kpis">' +
@@ -517,7 +584,7 @@
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Atención requerida</h3><a href="#/avisos">Ver todos</a></div>' +
       (avisos.length ? avisos.slice(0, 8).map(htmlAviso).join('') : '<div class="vacio">Sin pendientes urgentes.</div>') + '</div></div>' +
       '<div><div class="tarjeta"><div class="tarjeta-cab"><h3>Próximos 14 días</h3><a href="#/calendario">Calendario</a></div>' +
-      (prox.length ? '<div class="lista">' + prox.map(e => htmlEventoFila(e, true)).join('') + '</div>' : '<div class="vacio">No hay simulacros ni capacitaciones programados.</div>') + '</div></div></div>';
+      (prox.length ? '<div class="lista">' + prox.map(x => x.h).join('') + '</div>' : '<div class="vacio">No hay eventos programados.</div>') + '</div></div></div>';
   }
 
   function vistaAvisos() {
@@ -771,6 +838,7 @@
       (ns.length ? ns.map(n => '<div class="nota"><small>' + esc(fechaCorta(n.fecha)) + ' · ' + esc(n.autor) + '</small><div>' + esc(n.texto).replace(/\n/g, '<br>') + '</div></div>').join('') : '<div class="vacio">Sin notas.</div>') + '</div>';
   }
   function tabPagos(s) {
+    if (!DB.cobros) return '<div class="vacio">Cargando los pagos… (espere a que diga «Actualizado» arriba)</div>';
     const c = (DB.cobros || []).find(x => x.id === s.id) || { id: s.id, precio: 0, requiereFactura: false, movimientos: [] };
     const r = resumenCobro(c);
     const movs = (c.movimientos || []).slice().sort((a, b) => String(a.fecha).localeCompare(String(b.fecha)));
@@ -792,27 +860,32 @@
       const f = sumarDias(inicio, k);
       if (k === 35 && f.slice(0, 7) !== estado.calMes) break;
       const evs = DB.eventos.filter(e => e.fecha === f && !e.cancelado).sort((x, y) => x.hora.localeCompare(y.hora));
+      const ags = agendaLista().filter(x => x.fecha === f).sort((x, y) => String(x.hora || '').localeCompare(String(y.hora || '')));
       celdas += '<div class="dia' + (f.slice(0, 7) !== estado.calMes ? ' fuera' : '') + (!esHabil(f) ? ' inhabil' : '') + (f === hoy ? ' hoy' : '') + '" data-acc="dia" data-f="' + f + '"><div class="num">' + (+f.slice(8)) + '</div>' +
-        evs.map(e => '<div class="ev ' + e.clase + ((e.etapas || {})[e.clase === 'simulacro' ? 'ejecucion' : 'impartida'] ? ' hecho' : '') + '" title="' + esc(e.hora + ' ' + tituloEvento(e) + ' · ' + quienEvento(e)) + '">' + esc(e.hora + ' ' + (cadena(servicio(e.servicioId) || {}).c.nombreComercial || '')) + '</div>').join('') + '</div>';
+        evs.map(e => '<div class="ev ' + e.clase + ((e.etapas || {})[e.clase === 'simulacro' ? 'ejecucion' : 'impartida'] ? ' hecho' : '') + '" title="' + esc(e.hora + ' ' + tituloEvento(e) + ' · ' + quienEvento(e)) + '">' + esc(e.hora + ' ' + (cadena(servicio(e.servicioId) || {}).c.nombreComercial || '')) + '</div>').join('') +
+        ags.map(x => '<div class="ev agenda" title="' + esc(horaAgenda(x) + ' ' + x.titulo) + '">' + esc((x.todoDia ? '' : x.hora + ' ') + x.titulo) + '</div>').join('') + '</div>';
     }
-    return '<div class="tarjeta"><div class="tarjeta-cab"><div class="cal-cab"><button class="btn sec chico" data-acc="mes" data-d="-1">‹</button><h2>' + MESES[m - 1] + ' ' + a + '</h2><button class="btn sec chico" data-acc="mes" data-d="1">›</button><button class="btn sec chico" data-acc="mes" data-d="0">Hoy</button></div>' +
-      '<div class="leyenda"><span><i style="background:var(--naranja)"></i>Simulacro</span><span><i style="background:var(--azul)"></i>Capacitación</span><span><i style="background:#FBF7EF;border:1px solid #E5D9BF"></i>Inhábil</span></div></div>' +
+    return '<div class="tarjeta"><div class="tarjeta-cab"><div class="cal-cab"><button class="btn sec chico" data-acc="mes" data-d="-1">‹</button><h2>' + MESES[m - 1] + ' ' + a + '</h2><button class="btn sec chico" data-acc="mes" data-d="1">›</button><button class="btn sec chico" data-acc="mes" data-d="0">Hoy</button><button class="btn acento chico" data-acc="nuevoAgenda" title="Reunión, visita, trámite u otro evento">+ Evento</button></div>' +
+      '<div class="leyenda"><span><i style="background:var(--naranja)"></i>Simulacro</span><span><i style="background:var(--azul)"></i>Capacitación</span><span><i style="background:var(--morado)"></i>Otro evento</span><span><i style="background:#FBF7EF;border:1px solid #E5D9BF"></i>Inhábil</span></div></div>' +
       '<div class="cal">' + ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'].map(d => '<div class="dsem">' + d + '</div>').join('') + celdas + '</div>' +
-      '<p class="sub" style="margin-top:10px">Reglas del equipo: máximo ' + LIMITES.simulacrosPorDia + ' simulacros por día sin empalmarse (cada uno ocupa ' + LIMITES.duracionSimulacroMin + ' min) y máximo ' + LIMITES.capacitacionesPorDia + ' capacitaciones por día sin empalmar horarios. Toque un día para ver el detalle o programar.' + (Datos.MODO_PRUEBA ? '' : ' Todo se copia al calendario compartido de Google «Cerebro Grupo VIME».') + '</p></div>';
+      '<p class="sub" style="margin-top:10px">Reglas del equipo: máximo ' + LIMITES.simulacrosPorDia + ' simulacros por día sin empalmarse (cada uno ocupa ' + LIMITES.duracionSimulacroMin + ' min) y máximo ' + LIMITES.capacitacionesPorDia + ' capacitaciones por día sin empalmar horarios. Toque un día para ver el detalle, programar o agregar otro evento (reunión, visita, trámite…); estos no cuentan para esos límites.' + (Datos.MODO_PRUEBA ? '' : ' Todo se copia al calendario compartido de Google «Cerebro Grupo VIME».') + '</p></div>';
   }
   function abrirDia(f) {
     const evs = DB.eventos.filter(e => e.fecha === f).sort((x, y) => x.hora.localeCompare(y.hora));
     const prog = DB.servicios.filter(s => (s.tipo === 'SIMULACROS' || s.tipo === 'CAPACITACIONES') && +s.ejercicio === +f.slice(0, 4))
       .map(s => ({ s, n: (s.tipo === 'SIMULACROS' ? 'Simulacro · ' : 'Capacitación · ') + quienEvento({ servicioId: s.id }) })).sort((a, b) => a.n.localeCompare(b.n));
+    const ags = agendaLista().filter(x => x.fecha === f).sort((x, y) => String(x.hora || '').localeCompare(String(y.hora || '')));
     abrirModal(fechaLarga(f), (!esHabil(f) ? '<p class="sub">Día inhábil (fin de semana o festivo oficial).</p>' : '') +
-      (evs.length ? '<div class="lista">' + evs.map(e => htmlEventoFila(e, true)).join('') + '</div>' : '<div class="vacio">Sin eventos este día.</div>') +
+      (evs.length || ags.length ? '<div class="lista">' + evs.map(e => htmlEventoFila(e, true)).join('') + ags.map(htmlAgendaFila).join('') + '</div>' : '<div class="vacio">Sin eventos este día.</div>') +
+      '<div style="margin-top:12px"><button class="btn sec" data-acc="nuevoAgenda" data-f="' + f + '">+ Otro evento en este día</button> <span class="sub">Reunión, visita, trámite…</span></div>' +
       (prog.length ? '<div class="campo" style="margin-top:14px"><label>Programar en este día</label><div style="display:flex;gap:8px"><select id="selProg" style="flex:1">' + prog.map(p => '<option value="' + p.s.id + '">' + esc(p.n) + '</option>').join('') + '</select><button class="btn acento" data-acc="programarDia" data-f="' + f + '">Programar</button></div><span class="ayuda">Solo aparecen los inmuebles con programa de simulacros o capacitaciones del ejercicio ' + f.slice(0, 4) + '.</span></div>' : ''));
   }
 
   /* ---------- Pagos ---------- */
   function vistaPagos() {
     titulo('Pagos');
-    if (!Datos.esDirectora() || !DB.cobros) return '<div class="vacio">Sección privada.</div>';
+    if (!Datos.esDirectora()) return '<div class="vacio">Sección privada.</div>';
+    if (!DB.cobros) return '<div class="vacio">Cargando los pagos…</div>';
     const mes = estado.mesPagos;
     const filas = DB.cobros.map(c => { const s = servicio(c.id); if (!s) return null; const { i, c: cl } = cadena(s); return { c, s, i, cl, r: resumenCobro(c), av: avance(s) }; }).filter(Boolean);
     const movMes = []; filas.forEach(f => (f.c.movimientos || []).forEach(m => { if (String(m.fecha).slice(0, 7) === mes) movMes.push({ m, f }); }));
@@ -1414,6 +1487,8 @@
     mes: el => { const d = +el.dataset.d; if (!d) estado.calMes = hoyISO().slice(0, 7); else estado.calMes = sumarDias(estado.calMes + '-15', d * 30).slice(0, 7); pintar(); },
     mesPagos: el => { estado.mesPagos = sumarDias(estado.mesPagos + '-15', +el.dataset.d * 30).slice(0, 7); pintar(); },
     dia: el => abrirDia(el.dataset.f),
+    nuevoAgenda: el => { cerrarModal(); formAgenda(null, el.dataset.f); },
+    agenda: el => { const a = porId('agenda', el.dataset.id); if (a) { cerrarModal(); formAgenda(a); } },
     programarDia: el => { const sid = $('#selProg').value; cerrarModal(); formEvento(sid, null, el.dataset.f); },
     importarPrograma: el => dialogoImportar(el.dataset.id),
     verDoc: el => verDocumento(el.dataset.id),
@@ -1453,6 +1528,7 @@
     },
     nuevoMov: el => {
       const tipo = el.dataset.t, sid = el.dataset.id;
+      if (!DB.cobros) { toast('Espere a que carguen los pagos.', true); return; }
       const campos = [{ k: 'fecha', t: 'Fecha', tipo: 'date', req: true }, { k: 'monto', t: 'Monto', tipo: 'moneda', req: true }, { k: 'folio', t: tipo === 'factura' ? 'Folio de la factura' : 'Forma de pago / referencia' }, { k: 'nota', t: 'Nota', ancho: true }];
       formulario(tipo === 'pago' ? 'Registrar pago o anticipo' : 'Registrar factura emitida', campos, { fecha: hoyISO() }, async v => {
         const c = (DB.cobros || []).find(x => x.id === sid) || { id: sid, precio: 0, requiereFactura: false, movimientos: [] };
@@ -2247,24 +2323,14 @@
       }
       if (t.dataset.pri) { p.impuestos = Object.assign({}, p.impuestos, { [t.dataset.pri]: t.checked }); marcarPresu(); return; }
     }
-    if (e.target.id === 'buscarFormato') {
-      estado.filtroFormatos = e.target.value; const pos = e.target.selectionStart; pintar();
-      const b = $('#buscarFormato'); b.focus(); b.setSelectionRange(pos, pos);
-    }
-    if (e.target.id === 'buscarPresu') {
-      estado.filtroPresu = e.target.value; const pos = e.target.selectionStart; pintar();
-      const b = $('#buscarPresu'); b.focus(); b.setSelectionRange(pos, pos);
-    }
-    if (e.target.id === 'buscarCliente') {
-      estado.filtroClientes = e.target.value; const pos = e.target.selectionStart; pintar();
-      const b = $('#buscarCliente'); b.focus(); b.setSelectionRange(pos, pos);
-    }
-    if (e.target.id === 'buscarConst') {
-      estado.filtroConst = e.target.value; const pos = e.target.selectionStart; pintar();
-      const b = $('#buscarConst'); b.focus(); b.setSelectionRange(pos, pos);
-    }
+    if (e.target.id === 'buscarFormato') { estado.filtroFormatos = e.target.value; repintarLuego(); }
+    if (e.target.id === 'buscarPresu') { estado.filtroPresu = e.target.value; repintarLuego(); }
+    if (e.target.id === 'buscarCliente') { estado.filtroClientes = e.target.value; repintarLuego(); }
+    if (e.target.id === 'buscarConst') { estado.filtroConst = e.target.value; repintarLuego(); }
     if (e.target.dataset && e.target.dataset.cambio === 'avanceStps') $('#numStps').textContent = e.target.value + '%';
   });
+  /** Redibuja poco después de la última tecla (en el celular, dibujar con cada letra lo traba). */
+  function repintarLuego() { clearTimeout(repintarLuego.t); repintarLuego.t = setTimeout(pintar, 220); }
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#capaModal').hidden) cerrarModal(); });
   window.addEventListener('hashchange', () => {
     if (estado.presu && estado.presuSucio && location.hash !== '#/presupuesto/' + estado.presu.id) {
@@ -2286,18 +2352,34 @@
     }
   }
 
-  async function cargarTodo(manual) {
-    try {
-      sinc('Sincronizando…');
-      DB = await Datos.cargar();
-      sinc(Datos.MODO_PRUEBA ? '' : 'Actualizado ' + new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }));
-      pintar();
-      if (manual) toast('Datos actualizados');
-    } catch (e) {
-      sinc('Sin conexión');
-      if (e.codigo === 'clave') { Datos.cerrarSesion(); pantallaEntrada('Su sesión ya no es válida. Entre de nuevo.'); return; }
-      toast('No se pudo sincronizar: ' + e.message, true);
-    }
+  let cargando = null, ultimaCarga = 0;
+  function cargarTodo(manual) {
+    if (cargando) { if (manual) toast('Ya se está actualizando…'); return cargando; }
+    cargando = (async () => {
+      try {
+        sinc('Sincronizando…');
+        const v = await Datos.cargar();
+        if (!v) { sinc(''); setTimeout(() => cargarTodo(manual), 1500); return; } // se guardó algo mientras tanto: se vuelve a pedir
+        ultimaCarga = Date.now();
+        sinc(Datos.MODO_PRUEBA ? '' : 'Actualizado ' + new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }));
+        const primera = !DB;
+        DB = v;
+        if (primera || manual || Datos.huboCambio()) repintarCuandoPueda();
+        if (manual) toast('Datos actualizados');
+      } catch (e) {
+        sinc(DB ? 'Sin conexión · datos de la última vez' : 'Sin conexión');
+        if (e.codigo === 'clave') { Datos.cerrarSesion(); pantallaEntrada('Su sesión ya no es válida. Entre de nuevo.'); return; }
+        if (manual || !DB) toast('No se pudo sincronizar: ' + e.message, true);
+      } finally { cargando = null; }
+    })();
+    return cargando;
+  }
+  /** Redibuja con los datos nuevos sin interrumpir a quien está capturando en la página. */
+  function repintarCuandoPueda() {
+    clearTimeout(repintarCuandoPueda.t);
+    const a = document.activeElement, enPagina = a && a !== document.body && $('#principal').contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !a.id;
+    if (enPagina || estado.presuSucio) { repintarCuandoPueda.t = setTimeout(repintarCuandoPueda, 3000); return; }
+    pintar();
   }
 
   function pantallaEntrada(msg) {
@@ -2316,10 +2398,15 @@
     Datos.leerSesion();
     if (!Datos.usuario()) { pantallaEntrada(); return; }
     pintarUsuario();
+    // En el celular abre al instante con los datos de la última vez y luego se pone al día
+    const copia = Datos.desdeCopia();
+    if (copia) { DB = copia; pintar(); }
     cargarTodo();
     if (!Datos.MODO_PRUEBA) {
-      setInterval(() => { if (document.visibilityState === 'visible' && $('#capaModal').hidden && !estado.presuSucio) cargarTodo(); }, 120000);
-      document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && $('#capaModal').hidden && !estado.presuSucio) cargarTodo(); });
+      const alDia = () => document.visibilityState === 'visible' && $('#capaModal').hidden && !estado.presuSucio;
+      setInterval(() => { if (alDia() && Date.now() - ultimaCarga > 240000) cargarTodo(); }, 60000);
+      // al volver a la app (p. ej. después de WhatsApp o de elegir una foto) solo si ya pasó un rato
+      document.addEventListener('visibilitychange', () => { if (alDia() && Date.now() - ultimaCarga > 90000) cargarTodo(); });
       if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
     }
   }

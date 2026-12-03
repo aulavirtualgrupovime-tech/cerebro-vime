@@ -4,7 +4,7 @@
  * Modo real: servidor de Google Apps Script (cada usuario entra con su clave personal;
  * el servidor nunca entrega los pagos a quien no sea la Directora).
  */
-const COLECCIONES = ['clientes', 'inmuebles', 'servicios', 'eventos', 'pendientes', 'documentos', 'notas', 'responsables', 'ajustes', 'cursos', 'constancias', 'presupuestos'];
+const COLECCIONES = ['clientes', 'inmuebles', 'servicios', 'eventos', 'pendientes', 'documentos', 'notas', 'responsables', 'ajustes', 'cursos', 'constancias', 'presupuestos', 'agenda'];
 const COL_PRIVADA = 'cobros';
 
 const Datos = (() => {
@@ -13,6 +13,9 @@ const Datos = (() => {
   const LLAVE_SESION = 'cerebro_vime_sesion';
   let db = null;
   let sesion = null;
+  let escrituras = 0;   // guardados/borrados hechos: una carga que empezó antes no debe pisarlos
+  let ultimoTexto = ''; // última respuesta del servidor (para saber si algo cambió)
+  let cambio = true;
 
   function nuevoId(pref) { return (pref || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function ahora() { return new Date().toISOString(); }
@@ -24,7 +27,32 @@ const Datos = (() => {
     return sesion;
   }
   function guardarSesion(s) { sesion = s; try { localStorage.setItem(LLAVE_SESION, JSON.stringify(s)); } catch (e) { } }
-  function cerrarSesion() { sesion = null; try { localStorage.removeItem(LLAVE_SESION); } catch (e) { } }
+  function cerrarSesion() { sesion = null; try { localStorage.removeItem(LLAVE_SESION); const ks = []; for (let k = 0; k < localStorage.length; k++) ks.push(localStorage.key(k)); ks.filter(k => k && k.indexOf(LLAVE_COPIA) === 0).forEach(k => localStorage.removeItem(k)); } catch (e) { } }
+
+  /* ---------- copia local (abre al instante en el celular; nunca guarda los pagos) ---------- */
+  const LLAVE_COPIA = 'cerebro_vime_copia_';
+  function llaveCopia() { return LLAVE_COPIA + (sesion && sesion.usuario || ''); }
+  let tCopia = null;
+  function guardarCopia() {
+    if (MODO_PRUEBA || !db) return;
+    clearTimeout(tCopia);
+    tCopia = setTimeout(() => {
+      const c = {}; COLECCIONES.forEach(k => { c[k] = db[k] || []; });
+      try { localStorage.setItem(llaveCopia(), JSON.stringify({ fecha: Date.now(), datos: c })); }
+      catch (e) { try { localStorage.removeItem(llaveCopia()); } catch (x) { } }
+    }, 400);
+  }
+  /** Datos de la última vez (sin pagos) para mostrar mientras llega lo del servidor. */
+  function desdeCopia() {
+    if (MODO_PRUEBA) return null;
+    try {
+      const c = JSON.parse(localStorage.getItem(llaveCopia()) || 'null');
+      if (!c || !c.datos) return null;
+      db = c.datos; COLECCIONES.forEach(k => { db[k] = db[k] || []; }); db.cobros = null;
+      return vista();
+    } catch (e) { return null; }
+  }
+  function huboCambio() { return cambio; }
   function usuario() { return USUARIOS.find(u => sesion && u.id === sesion.usuario) || null; }
   function esDirectora() { const u = usuario(); return !!(u && u.pagos); }
 
@@ -66,16 +94,22 @@ const Datos = (() => {
   function vista() {
     const v = {};
     COLECCIONES.forEach(c => { v[c] = db[c] || []; });
-    v.cobros = esDirectora() ? (db.cobros || []) : null;
+    v.cobros = esDirectora() ? (db.cobros || (MODO_PRUEBA ? [] : null)) : null; // null = aún no llegan del servidor
     return v;
   }
 
   async function cargar() {
     if (MODO_PRUEBA) { cargarDemo(); return vista(); }
+    const n0 = escrituras;
     const j = await llamar('cargar');
+    if (escrituras !== n0) return null; // se guardó algo mientras llegaba: esta carga ya está atrasada
+    const texto = JSON.stringify(j.datos);
+    cambio = texto !== ultimoTexto; ultimoTexto = texto;
+    if (!cambio && db) return vista();
     db = j.datos;
     COLECCIONES.forEach(c => { db[c] = db[c] || []; });
     db.cobros = j.datos.cobros || null;
+    guardarCopia();
     return vista();
   }
 
@@ -91,10 +125,13 @@ const Datos = (() => {
       guardarDemo();
       return obj;
     }
+    escrituras++;
     const j = await llamar('guardar', { coleccion: col, registro: obj });
+    escrituras++;
     const g = j.registro;
     const lista = db[col] || (db[col] = []); const i = lista.findIndex(x => x.id === g.id);
     if (i >= 0) lista[i] = g; else lista.push(g);
+    guardarCopia();
     return g;
   }
 
@@ -102,8 +139,11 @@ const Datos = (() => {
     if (MODO_PRUEBA) {
       db[col] = db[col].filter(x => x.id !== id); guardarDemo(); return;
     }
+    escrituras++;
     await llamar('borrar', { coleccion: col, id });
+    escrituras++;
     db[col] = (db[col] || []).filter(x => x.id !== id);
+    guardarCopia();
   }
 
   /** Sube un PDF o foto. Devuelve { nombre, url }. */
@@ -156,15 +196,17 @@ const Datos = (() => {
       r = asignarFolios(JSON.parse(JSON.stringify(curso)), reg.contadores || (reg.contadores = {}), (db.constancias || []).map(x => x.folio), instructorNombre, usuario() ? usuario().nombre : '', ahora);
       r.curso.actualizado = ahora; r.folios = reg;
     } else {
+      escrituras++;
       r = await llamar('emitir', { curso, instructor: instructorNombre });
+      escrituras++;
     }
     const poner = (col, o) => { const l = db[col] || (db[col] = []); const i = l.findIndex(x => x.id === o.id); if (i >= 0) l[i] = o; else l.push(o); };
     poner('cursos', r.curso); poner('ajustes', r.folios); r.nuevos.forEach(x => poner('constancias', x));
-    if (MODO_PRUEBA) guardarDemo();
+    if (MODO_PRUEBA) guardarDemo(); else guardarCopia();
     return r;
   }
 
   function reiniciarPrueba() { localStorage.removeItem(LLAVE_DEMO); }
 
-  return { MODO_PRUEBA, vista, leerSesion, cerrarSesion, usuario, esDirectora, cargar, guardar, borrar, subirArchivo, obtenerArchivo, emitir, entrar, reiniciarPrueba, nuevoId };
+  return { MODO_PRUEBA, vista, leerSesion, cerrarSesion, usuario, esDirectora, cargar, desdeCopia, huboCambio, guardar, borrar, subirArchivo, obtenerArchivo, emitir, entrar, reiniciarPrueba, nuevoId };
 })();

@@ -11,7 +11,7 @@ const Presupuestos = (() => {
   const CDN = {
     pdflib: 'https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js',
     fontkit: 'https://cdn.jsdelivr.net/npm/@pdf-lib/fontkit@1.1.1/dist/fontkit.umd.min.js',
-    recursos: 'js/constancia_recursos.js'
+    recursos: 'js/constancia_recursos.js?v=' + CONFIG.VERSION
   };
   const cargados = {};
   function cargar(url) {

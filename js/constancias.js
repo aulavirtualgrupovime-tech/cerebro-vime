@@ -19,7 +19,7 @@ const Constancias = (() => {
     xlsx: 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
     mammoth: 'https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.8.0/mammoth.browser.min.js',
     ocr: 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js',
-    recursos: 'js/constancia_recursos.js'
+    recursos: 'js/constancia_recursos.js?v=' + CONFIG.VERSION
   };
   const URL_VERIFICACION = 'https://aulavirtualgrupovime-tech.github.io/cerebro-vime/verifica.html?f=';
 
