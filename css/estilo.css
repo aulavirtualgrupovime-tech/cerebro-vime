@@ -123,6 +123,12 @@ h3 { font-size: 15px; }
 .etapa .txt { flex: 1; min-width: 200px; }
 .etapa.hecha .txt { color: var(--verde); }
 .etapa.espera .txt { color: #9AA1AA; }
+.tarea-nueva { display: flex; gap: 8px; margin: 4px 0 10px; }
+.tarea-nueva input { flex: 1; min-width: 0; font: inherit; font-size: 15px; border: 1px solid #CDD5DF; border-radius: 8px; padding: 9px 12px; }
+.tarea .tarea-txt { font-weight: 500; overflow-wrap: anywhere; }
+.tarea.hecha .tarea-txt { text-decoration: line-through; color: #8A929C; font-weight: 400; }
+.tarea input[type=checkbox] { width: 22px; height: 22px; flex: 0 0 auto; }
+.tarea-botones { display: flex; gap: 6px; align-items: center; margin-left: auto; }
 .etapa input[type=date] { font: inherit; font-size: 12px; border: 1px solid #D5DBE3; border-radius: 6px; padding: 3px 6px; }
 
 table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }

@@ -490,7 +490,7 @@
   /* ======================= Vistas ======================= */
   const RUTAS = {
     panel: vistaPanel, clientes: vistaClientes, cliente: vistaCliente, inmueble: vistaInmueble, servicio: vistaServicio,
-    calendario: vistaCalendario, avisos: vistaAvisos, pagos: vistaPagos, ajustes: vistaAjustes,
+    calendario: vistaCalendario, avisos: vistaAvisos, pagos: vistaPagos, ajustes: vistaAjustes, tareas: vistaTareas,
     capacitaciones: vistaCapacitaciones, curso: vistaCurso, presupuestos: vistaPresupuestos, presupuesto: vistaPresupuesto, formatos: vistaFormatos
   };
   function ruta() { const p = (location.hash || '#/panel').slice(2).split('/'); return { nombre: RUTAS[p[0]] ? p[0] : 'panel', id: p[1] }; }
@@ -500,6 +500,8 @@
     const r = ruta();
     document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('activo', a.dataset.ruta === r.nombre || (r.nombre === 'cliente' || r.nombre === 'inmueble' || r.nombre === 'servicio') && a.dataset.ruta === 'clientes' || r.nombre === 'curso' && a.dataset.ruta === 'capacitaciones' || r.nombre === 'presupuesto' && a.dataset.ruta === 'presupuestos'));
     $('#menuPagos').hidden = !Datos.esDirectora();
+    $('#menuTareas').hidden = !Datos.esDirectora();
+    const nTar = tareasPorHacer().length, bt = $('#burbujaTareas'); bt.textContent = nTar; bt.hidden = !nTar;
     const avisos = calcularAvisos(DB, hoyISO(), Datos.esDirectora());
     const nUrg = avisos.filter(a => a.nivel !== 'azul').length + avisosWhatsApp(DB).length;
     const b = $('#burbujaAvisos'); b.textContent = nUrg; b.hidden = !nUrg;
@@ -583,8 +585,18 @@
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Avisos de simulacro para enviar por WhatsApp</h3><span class="sub">2 días hábiles antes</span></div>' + htmlWhatsApp(wa) + '</div>' +
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Atención requerida</h3><a href="#/avisos">Ver todos</a></div>' +
       (avisos.length ? avisos.slice(0, 8).map(htmlAviso).join('') : '<div class="vacio">Sin pendientes urgentes.</div>') + '</div></div>' +
-      '<div><div class="tarjeta"><div class="tarjeta-cab"><h3>Próximos 14 días</h3><a href="#/calendario">Calendario</a></div>' +
+      '<div>' + htmlTareasPanel() + '<div class="tarjeta"><div class="tarjeta-cab"><h3>Próximos 14 días</h3><a href="#/calendario">Calendario</a></div>' +
       (prox.length ? '<div class="lista">' + prox.map(x => x.h).join('') + '</div>' : '<div class="vacio">No hay eventos programados.</div>') + '</div></div></div>';
+  }
+
+  function htmlTareasPanel() {
+    if (!Datos.esDirectora() || !DB.tareas) return '';
+    const hoy = hoyISO(), deHoy = DB.tareas.filter(t => t.fecha === hoy), porHacer = ordenarTareas(tareasPorHacer());
+    const hechas = deHoy.filter(t => t.hecha).length;
+    return '<div class="tarjeta" style="border-top:3px solid var(--dorado)"><div class="tarjeta-cab"><h3>Mis tareas de hoy <span class="privado">PRIVADO</span></h3><a href="#/tareas">Abrir tareas</a></div>' +
+      (deHoy.length ? '<div class="sub" style="margin-bottom:4px">' + hechas + ' de ' + deHoy.length + ' realizada' + (deHoy.length === 1 ? '' : 's') + '</div>' : '') +
+      (porHacer.length ? porHacer.slice(0, 8).map(t => htmlTarea(t, { compacto: true })).join('') + (porHacer.length > 8 ? '<div class="sub" style="margin-top:6px">y ' + (porHacer.length - 8) + ' más…</div>' : '')
+        : '<div class="vacio">' + (deHoy.length ? '✓ Todas las tareas de hoy están realizadas.' : 'Sin tareas para hoy. <a href="#/tareas">Agregar</a>') + '</div>') + '</div>';
   }
 
   function vistaAvisos() {
@@ -879,6 +891,70 @@
       (evs.length || ags.length ? '<div class="lista">' + evs.map(e => htmlEventoFila(e, true)).join('') + ags.map(htmlAgendaFila).join('') + '</div>' : '<div class="vacio">Sin eventos este día.</div>') +
       '<div style="margin-top:12px"><button class="btn sec" data-acc="nuevoAgenda" data-f="' + f + '">+ Otro evento en este día</button> <span class="sub">Reunión, visita, trámite…</span></div>' +
       (prog.length ? '<div class="campo" style="margin-top:14px"><label>Programar en este día</label><div style="display:flex;gap:8px"><select id="selProg" style="flex:1">' + prog.map(p => '<option value="' + p.s.id + '">' + esc(p.n) + '</option>').join('') + '</select><button class="btn acento" data-acc="programarDia" data-f="' + f + '">Programar</button></div><span class="ayuda">Solo aparecen los inmuebles con programa de simulacros o capacitaciones del ejercicio ' + f.slice(0, 4) + '.</span></div>' : ''));
+  }
+
+  /* ---------- Tareas (solo Directora) ---------- */
+  /** Tareas sin realizar de hoy y de días anteriores. */
+  function tareasPorHacer() { const hoy = hoyISO(); return Datos.esDirectora() && DB.tareas ? DB.tareas.filter(t => !t.hecha && t.fecha <= hoy) : []; }
+  function ordenarTareas(l) { return l.slice().sort((a, b) => (a.hecha ? 1 : 0) - (b.hecha ? 1 : 0) || String(a.pendienteDesde || '9').localeCompare(String(b.pendienteDesde || '9')) || String(a.creado || '').localeCompare(String(b.creado || ''))); }
+  function htmlTarea(t, opc) {
+    opc = opc || {};
+    const pend = t.pendienteDesde && !t.hecha ? ' <span class="etiqueta" style="background:var(--ambar)">Pendiente desde el ' + esc(fechaCorta(t.pendienteDesde)) + '</span>' : '';
+    const atrasada = !t.hecha && t.fecha < hoyISO() ? ' <span class="etiqueta" style="background:var(--rojo)">Sin realizar · ' + esc(fechaCorta(t.fecha)) + '</span>' : '';
+    return '<div class="etapa tarea' + (t.hecha ? ' hecha' : '') + '"><input type="checkbox" data-cambio="tarea" data-id="' + t.id + '"' + (t.hecha ? ' checked' : '') + ' title="Marcar como realizada" aria-label="Realizada">' +
+      '<span class="txt"><span class="tarea-txt">' + esc(t.texto) + '</span>' + pend + atrasada +
+      (t.hecha ? '<br><span class="sub">✓ Realizada' + (t.hecha !== t.fecha ? ' el ' + esc(fechaCorta(t.hecha)) : '') + '</span>' : '') +
+      (t.notas ? '<br><span class="sub" style="white-space:pre-line">' + esc(t.notas) + '</span>' : '') + '</span>' +
+      (opc.compacto ? '' : '<span class="tarea-botones">' +
+        (t.hecha ? '' : opc.aHoy ? '<button class="btn sec chico" data-acc="tareaMover" data-id="' + t.id + '" data-a="hoy" title="Pasar a las tareas de hoy como pendiente">→ Hoy</button>'
+          : '<button class="btn sec chico" data-acc="tareaMover" data-id="' + t.id + '" data-a="sig" title="Pasar al día siguiente como pendiente">→ Día siguiente</button>') +
+        '<button class="btn-icono" data-acc="tareaEditar" data-id="' + t.id + '" title="Editar">✎</button><button class="btn-icono" data-acc="tareaBorrar" data-id="' + t.id + '" title="Eliminar">✕</button></span>') + '</div>';
+  }
+  const mayus = x => x.charAt(0).toUpperCase() + x.slice(1);
+  function vistaTareas() {
+    titulo('Tareas');
+    if (!Datos.esDirectora()) return '<div class="vacio">Sección privada.</div>';
+    if (!DB.tareas) return '<div class="vacio">Cargando sus tareas… (espere a que diga «Actualizado» arriba)</div>';
+    const hoy = hoyISO(), dia = estado.diaTareas || hoy;
+    const delDia = ordenarTareas(DB.tareas.filter(t => t.fecha === dia));
+    const hechas = delDia.filter(t => t.hecha).length, sinHacer = delDia.length - hechas;
+    const atrasadas = dia === hoy ? ordenarTareas(DB.tareas.filter(t => t.fecha < hoy && !t.hecha)).sort((a, b) => a.fecha.localeCompare(b.fecha)) : [];
+    return (atrasadas.length ? '<div class="tarjeta" style="border-top:3px solid var(--rojo)"><div class="tarjeta-cab"><h3>Sin realizar de días anteriores (' + atrasadas.length + ')</h3><button class="btn acento chico" data-acc="tareasAHoy">→ Pasar todas a hoy</button></div>' +
+        '<p class="sub" style="margin:0 0 6px">Márquelas si ya las hizo, páselas a hoy como pendientes o elimínelas.</p>' + atrasadas.map(t => htmlTarea(t, { aHoy: true })).join('') + '</div>' : '') +
+      '<div class="tarjeta" style="border-top:3px solid var(--dorado)"><div class="tarjeta-cab"><div class="cal-cab"><button class="btn sec chico" data-acc="diaTareas" data-d="-1" title="Día anterior">‹</button><h2 style="text-transform:none">' + (dia === hoy ? 'Hoy' : esc(mayus(fechaLarga(dia).split(' de ' + dia.slice(0, 4))[0]))) + '</h2><button class="btn sec chico" data-acc="diaTareas" data-d="1" title="Día siguiente">›</button>' + (dia !== hoy ? '<button class="btn sec chico" data-acc="diaTareas" data-d="0">Hoy</button>' : '') + '</div><span class="privado">SOLO DIRECTORA</span></div>' +
+      (dia === hoy ? '<p class="sub" style="margin:-4px 0 8px">' + esc(mayus(fechaLarga(dia))) + '</p>' : '') +
+      '<form class="tarea-nueva" data-form="tarea"><input id="nuevaTarea" placeholder="Nueva tarea…" maxlength="300" autocomplete="off" enterkeyhint="done"><button class="btn" type="submit">+ Agregar</button></form>' +
+      (delDia.length ? '<div style="display:flex;align-items:center;gap:10px;margin:4px 0 6px"><div style="flex:1">' + barra(Math.round(hechas * 100 / delDia.length)) + '</div><span class="sub">' + hechas + ' de ' + delDia.length + ' realizada' + (delDia.length === 1 ? '' : 's') + '</span></div>' +
+        delDia.map(t => htmlTarea(t)).join('') : '<div class="vacio">Sin tareas para este día. Escriba una arriba.</div>') +
+      (sinHacer > 1 ? '<div style="margin-top:12px;text-align:right"><button class="btn sec chico" data-acc="tareasSiguiente">→ Pasar las ' + sinHacer + ' no realizadas al día siguiente</button></div>' : '') + '</div>';
+  }
+  async function agregarTarea() {
+    const inp = $('#nuevaTarea'); if (!inp) return;
+    const texto = inp.value.trim(); if (!texto) { inp.focus(); return; }
+    if (!DB.tareas) { toast('Espere a que carguen sus tareas.', true); return; }
+    inp.value = ''; // se puede escribir la siguiente mientras se guarda
+    try { await guardar('tareas', { texto, fecha: estado.diaTareas || hoyISO(), hecha: '', notas: '' }); }
+    catch (e) { const i = $('#nuevaTarea'); if (i && !i.value) i.value = texto; }
+  }
+  function tareaMovida(t, fecha) { return Object.assign({}, t, { fecha, pendienteDesde: t.pendienteDesde || t.fecha }); }
+  async function guardarTareas(lista, msg) {
+    try {
+      sinc('Guardando…');
+      for (const t of lista) await Datos.guardar('tareas', t);
+      refrescarDB(); sinc(Datos.MODO_PRUEBA ? '' : 'Guardado'); toast(msg);
+    } catch (e) { sinc(''); refrescarDB(); toast(e.message, true); }
+  }
+  function formTarea(t) {
+    const campos = [
+      { k: 'texto', t: 'Tarea', req: true, ancho: true },
+      { k: 'fecha', t: 'Día', tipo: 'date', req: true },
+      { k: 'notas', t: 'Notas (opcional)', tipo: 'textarea', ancho: true }
+    ];
+    formulario('Editar tarea', campos, t, async d => {
+      if (!d.texto) return { error: 'Escriba la tarea.' };
+      if (!d.fecha) return { error: 'Indique el día.' };
+      await guardar('tareas', Object.assign({}, t, d), 'Tarea actualizada');
+    }, { borrar: async () => { await borrar('tareas', t.id, 'Tarea eliminada'); }, borrarPregunta: '¿Eliminar la tarea «' + t.texto + '»?' });
   }
 
   /* ---------- Pagos ---------- */
@@ -1406,6 +1482,20 @@
     cerrarModal, recargar: () => cargarTodo(true),
     ir: el => { location.hash = el.dataset.h; },
     irPagos: () => { estado.pestanaServicio = 'pagos'; },
+    diaTareas: el => { const d = +el.dataset.d; estado.diaTareas = d ? sumarDias(estado.diaTareas || hoyISO(), d) : hoyISO(); pintar(); },
+    tareaEditar: el => { const t = porId('tareas', el.dataset.id); if (t) formTarea(t); },
+    tareaBorrar: async el => { const t = porId('tareas', el.dataset.id); if (t && confirm('¿Eliminar la tarea «' + t.texto + '»?')) await borrar('tareas', t.id, 'Tarea eliminada').catch(() => { }); },
+    tareaMover: async el => {
+      const t = porId('tareas', el.dataset.id); if (!t) return;
+      const destino = el.dataset.a === 'hoy' ? hoyISO() : sumarDias(t.fecha, 1);
+      await guardar('tareas', tareaMovida(t, destino), destino === hoyISO() ? 'Pasada a hoy como pendiente' : 'Pasada al ' + fechaCorta(destino) + ' como pendiente').catch(() => { });
+    },
+    tareasAHoy: async () => { const hoy = hoyISO(); const l = DB.tareas.filter(t => t.fecha < hoy && !t.hecha); if (l.length) await guardarTareas(l.map(t => tareaMovida(t, hoy)), l.length + ' tarea(s) pasada(s) a hoy'); },
+    tareasSiguiente: async () => {
+      const dia = estado.diaTareas || hoyISO(), sig = sumarDias(dia, 1);
+      const l = DB.tareas.filter(t => t.fecha === dia && !t.hecha);
+      if (l.length && confirm('¿Pasar las ' + l.length + ' tareas no realizadas al ' + fechaLarga(sig) + ' como pendientes?')) await guardarTareas(l.map(t => tareaMovida(t, sig)), l.length + ' tarea(s) pasada(s) al día siguiente');
+    },
     nuevoCliente: () => formCliente(),
     importarClientes: () => importarClientes(),
     nuevoCurso: () => formCurso(),
@@ -2286,6 +2376,7 @@
     resCampo: async el => { await cambiarResolucion(el.dataset.id, el.dataset.r, { [el.dataset.campo]: el.checked ? hoyISO() : '' }); },
     resFecha: async el => { if (el.value) await cambiarResolucion(el.dataset.id, el.dataset.r, { [el.dataset.campo]: el.value }); },
     avanceStps: async el => { const s = servicio(el.dataset.id); await guardar('servicios', Object.assign({}, s, { datos: Object.assign({}, s.datos, { avance: +el.value }) })); },
+    tarea: async el => { const t = porId('tareas', el.dataset.id); if (t) await guardar('tareas', Object.assign({}, t, { hecha: el.checked ? hoyISO() : '' }), el.checked ? 'Tarea realizada ✓' : '').catch(() => { el.checked = !el.checked; }); },
     pendiente: async el => { const p = porId('pendientes', el.dataset.id); await guardar('pendientes', Object.assign({}, p, { entregado: el.checked ? hoyISO() : '' })); }
   };
 
@@ -2299,6 +2390,7 @@
     e.stopPropagation();
     f(el);
   });
+  document.addEventListener('submit', e => { if (e.target.dataset && e.target.dataset.form === 'tarea') { e.preventDefault(); agregarTarea(); } });
   document.addEventListener('change', e => {
     const el = e.target;
     if (el.id === 'selEjercicio') { estado.ejercicio = +el.value; pintar(); return; }

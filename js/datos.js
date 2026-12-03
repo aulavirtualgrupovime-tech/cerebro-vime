@@ -6,6 +6,7 @@
  */
 const COLECCIONES = ['clientes', 'inmuebles', 'servicios', 'eventos', 'pendientes', 'documentos', 'notas', 'responsables', 'ajustes', 'cursos', 'constancias', 'presupuestos', 'agenda'];
 const COL_PRIVADA = 'cobros';
+const COLS_PRIVADAS = ['cobros', 'tareas']; // solo la Directora (nunca van a la copia local)
 
 const Datos = (() => {
   const MODO_PRUEBA = !CONFIG.SERVIDOR_URL;
@@ -48,7 +49,7 @@ const Datos = (() => {
     try {
       const c = JSON.parse(localStorage.getItem(llaveCopia()) || 'null');
       if (!c || !c.datos) return null;
-      db = c.datos; COLECCIONES.forEach(k => { db[k] = db[k] || []; }); db.cobros = null;
+      db = c.datos; COLECCIONES.forEach(k => { db[k] = db[k] || []; }); db.cobros = null; db.tareas = null;
       return vista();
     } catch (e) { return null; }
   }
@@ -86,7 +87,7 @@ const Datos = (() => {
     let d = null;
     try { d = JSON.parse(localStorage.getItem(LLAVE_DEMO) || 'null'); } catch (e) { }
     if (!d) { d = crearDatosDemo(); }
-    COLECCIONES.concat(COL_PRIVADA).forEach(c => { d[c] = d[c] || []; });
+    COLECCIONES.concat(COLS_PRIVADAS).forEach(c => { d[c] = d[c] || []; });
     db = d; guardarDemo();
   }
 
@@ -94,7 +95,7 @@ const Datos = (() => {
   function vista() {
     const v = {};
     COLECCIONES.forEach(c => { v[c] = db[c] || []; });
-    v.cobros = esDirectora() ? (db.cobros || (MODO_PRUEBA ? [] : null)) : null; // null = aún no llegan del servidor
+    COLS_PRIVADAS.forEach(c => { v[c] = esDirectora() ? (db[c] || (MODO_PRUEBA ? [] : null)) : null; }); // null = aún no llegan del servidor
     return v;
   }
 
@@ -108,7 +109,7 @@ const Datos = (() => {
     if (!cambio && db) return vista();
     db = j.datos;
     COLECCIONES.forEach(c => { db[c] = db[c] || []; });
-    db.cobros = j.datos.cobros || null;
+    COLS_PRIVADAS.forEach(c => { db[c] = j.datos[c] || null; });
     guardarCopia();
     return vista();
   }
@@ -119,7 +120,7 @@ const Datos = (() => {
     obj.actualizado = ahora();
     obj.actualizadoPor = usuario() ? usuario().nombre : '';
     if (MODO_PRUEBA) {
-      if (col === COL_PRIVADA && !esDirectora()) throw new Error('Sin permiso.');
+      if (COLS_PRIVADAS.indexOf(col) >= 0 && !esDirectora()) throw new Error('Sin permiso.');
       const lista = db[col]; const i = lista.findIndex(x => x.id === obj.id);
       if (i >= 0) lista[i] = obj; else lista.push(obj);
       guardarDemo();
