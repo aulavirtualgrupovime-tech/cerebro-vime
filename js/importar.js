@@ -341,13 +341,18 @@ const Importador = (() => {
     return (await window.mammoth.convertToHtml({ arrayBuffer })).value;
   }
   /** Dibuja todas las páginas de un PDF dentro de «contenedor» (funciona igual en PC y celular). */
-  async function pdfEnPantalla(arrayBuffer, contenedor) {
+  /** pdf.js listo para usarse (lo usa también el editor de formatos). */
+  async function pdfjs() {
     await cargarScript(CDN.pdf);
     const lib = window.pdfjsLib;
     if (!lib.GlobalWorkerOptions.workerSrc) {
       const codigo = await (await fetch(CDN.pdfWorker)).text();
       lib.GlobalWorkerOptions.workerSrc = URL.createObjectURL(new Blob([codigo], { type: 'text/javascript' }));
     }
+    return lib;
+  }
+  async function pdfEnPantalla(arrayBuffer, contenedor) {
+    const lib = await pdfjs();
     const doc = await lib.getDocument({ data: arrayBuffer }).promise;
     contenedor.innerHTML = '';
     const ancho = Math.max(280, contenedor.clientWidth - 44);
@@ -363,6 +368,6 @@ const Importador = (() => {
     }
   }
 
-  return { leerArchivo, extraerEventos, extraerGuiones, guionDesdeLineas, docxAHtml, pdfEnPantalla, buscarFecha, buscarHora, buscarDuracion, numeroEnTitulo };
+  return { leerArchivo, extraerEventos, extraerGuiones, guionDesdeLineas, docxAHtml, pdfEnPantalla, pdfjs, buscarFecha, buscarHora, buscarDuracion, numeroEnTitulo };
 })();
 if (typeof module !== 'undefined') module.exports = Importador;

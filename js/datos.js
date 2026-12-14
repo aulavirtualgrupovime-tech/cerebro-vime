@@ -4,7 +4,7 @@
  * Modo real: servidor de Google Apps Script (cada usuario entra con su clave personal;
  * el servidor nunca entrega los pagos a quien no sea la Directora).
  */
-const COLECCIONES = ['clientes', 'inmuebles', 'servicios', 'eventos', 'pendientes', 'documentos', 'notas', 'responsables', 'ajustes', 'cursos', 'constancias', 'presupuestos', 'agenda'];
+const COLECCIONES = ['clientes', 'inmuebles', 'servicios', 'eventos', 'pendientes', 'documentos', 'notas', 'responsables', 'ajustes', 'cursos', 'constancias', 'presupuestos', 'agenda', 'actividades'];
 const COL_PRIVADA = 'cobros';
 const COLS_PRIVADAS = ['cobros', 'tareas']; // solo la Directora (nunca van a la copia local)
 
@@ -148,7 +148,8 @@ const Datos = (() => {
   }
 
   /** Sube un PDF o foto. Devuelve { nombre, url }. */
-  async function subirArchivo(archivo, ruta) {
+  /** reemplazar = id en Drive de una versión anterior del mismo documento (se manda a la papelera). */
+  async function subirArchivo(archivo, ruta, reemplazar) {
     if (archivo.size > 20 * 1024 * 1024) throw new Error('El archivo pesa más de 20 MB. Súbalo a Drive y pegue el enlace.');
     if (MODO_PRUEBA) {
       // En la prueba los archivos chicos se guardan dentro del navegador para que sigan disponibles
@@ -164,8 +165,8 @@ const Datos = (() => {
       fr.onerror = mal; fr.readAsDataURL(archivo);
     });
     // Manda la extensión: algunas computadoras (p. ej. con WPS) reportan otro tipo para Word y Excel
-    const tipo = (/\.pdf$/i.test(archivo.name) ? 'application/pdf' : /\.xlsx$/i.test(archivo.name) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : /\.docx$/i.test(archivo.name) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : /\.doc$/i.test(archivo.name) ? 'application/msword' : /\.(jpe?g)$/i.test(archivo.name) ? 'image/jpeg' : /\.png$/i.test(archivo.name) ? 'image/png' : archivo.type || '');
-    const j = await llamar('subir', { nombre: archivo.name, tipo, base64, ruta });
+    const tipo = (/\.pdf$/i.test(archivo.name) ? 'application/pdf' : /\.html?$/i.test(archivo.name) ? 'text/html' : /\.xlsx$/i.test(archivo.name) ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : /\.docx$/i.test(archivo.name) ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' : /\.doc$/i.test(archivo.name) ? 'application/msword' : /\.(jpe?g)$/i.test(archivo.name) ? 'image/jpeg' : /\.png$/i.test(archivo.name) ? 'image/png' : archivo.type || '');
+    const j = await llamar('subir', { nombre: archivo.name, tipo, base64, ruta, reemplazar: reemplazar || '' });
     return { nombre: archivo.name, url: j.url, driveId: j.id };
   }
 

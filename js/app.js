@@ -55,8 +55,13 @@
   }
 
   /* ======================= Modal y formularios ======================= */
-  function abrirModal(titulo, html) { document.querySelector(".modal").classList.remove("ancha"); $('#modalTitulo').textContent = titulo; $('#modalCuerpo').innerHTML = html; $('#capaModal').hidden = false; const f = $('#modalCuerpo input,#modalCuerpo select,#modalCuerpo textarea'); if (f) setTimeout(() => f.focus(), 30); }
-  function cerrarModal() { $('#capaModal').hidden = true; $('#modalCuerpo').innerHTML = ''; }
+  function abrirModal(titulo, html) { if (estado.alCerrarModal) { const f = estado.alCerrarModal; estado.alCerrarModal = null; f(); } estado.antesDeCerrar = null; document.querySelector(".modal").classList.remove("ancha", "editor"); $('#modalTitulo').textContent = titulo; $('#modalCuerpo').innerHTML = html; $('#capaModal').hidden = false; const f = $('#modalCuerpo input,#modalCuerpo select,#modalCuerpo textarea'); if (f) setTimeout(() => f.focus(), 30); }
+  function cerrarModal() {
+    if (estado.antesDeCerrar && !estado.antesDeCerrar()) return;
+    estado.antesDeCerrar = null;
+    if (estado.alCerrarModal) { const f = estado.alCerrarModal; estado.alCerrarModal = null; f(); }
+    $('#capaModal').hidden = true; $('#modalCuerpo').innerHTML = ''; document.querySelector('.modal').classList.remove('ancha', 'editor');
+  }
 
   /**
    * campos: [{k, t, tipo, opciones, req, ancho, ayuda, lista}]
@@ -490,7 +495,7 @@
   /* ======================= Vistas ======================= */
   const RUTAS = {
     panel: vistaPanel, clientes: vistaClientes, cliente: vistaCliente, inmueble: vistaInmueble, servicio: vistaServicio,
-    calendario: vistaCalendario, avisos: vistaAvisos, pagos: vistaPagos, ajustes: vistaAjustes, tareas: vistaTareas,
+    calendario: vistaCalendario, avisos: vistaAvisos, pagos: vistaPagos, ajustes: vistaAjustes, tareas: vistaTareas, actividades: vistaActividades, actividad: vistaActividad,
     capacitaciones: vistaCapacitaciones, curso: vistaCurso, presupuestos: vistaPresupuestos, presupuesto: vistaPresupuesto, formatos: vistaFormatos
   };
   function ruta() { const p = (location.hash || '#/panel').slice(2).split('/'); return { nombre: RUTAS[p[0]] ? p[0] : 'panel', id: p[1] }; }
@@ -498,7 +503,7 @@
   function pintar() {
     if (!DB) return;
     const r = ruta();
-    document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('activo', a.dataset.ruta === r.nombre || (r.nombre === 'cliente' || r.nombre === 'inmueble' || r.nombre === 'servicio') && a.dataset.ruta === 'clientes' || r.nombre === 'curso' && a.dataset.ruta === 'capacitaciones' || r.nombre === 'presupuesto' && a.dataset.ruta === 'presupuestos'));
+    document.querySelectorAll('#menu a').forEach(a => a.classList.toggle('activo', a.dataset.ruta === r.nombre || (r.nombre === 'cliente' || r.nombre === 'inmueble' || r.nombre === 'servicio') && a.dataset.ruta === 'clientes' || r.nombre === 'curso' && a.dataset.ruta === 'capacitaciones' || r.nombre === 'presupuesto' && a.dataset.ruta === 'presupuestos' || r.nombre === 'actividad' && a.dataset.ruta === 'actividades'));
     $('#menuPagos').hidden = !Datos.esDirectora();
     $('#menuTareas').hidden = !Datos.esDirectora();
     const nTar = tareasPorHacer().length, bt = $('#burbujaTareas'); bt.textContent = nTar; bt.hidden = !nTar;
@@ -506,7 +511,9 @@
     const nUrg = avisos.filter(a => a.nivel !== 'azul').length + avisosWhatsApp(DB).length;
     const b = $('#burbujaAvisos'); b.textContent = nUrg; b.hidden = !nUrg;
     const scroll = window.scrollY;
+    if (r.nombre !== 'actividades' && r.nombre !== 'actividad') estado.enAct = false;
     const html = RUTAS[r.nombre](r.id);
+    const nAct = novedadesAct().length, ba = $('#burbujaAct'); ba.textContent = nAct; ba.hidden = !nAct;
     ponerHtml($('#principal'), html);
     if (pintar._ultima === location.hash) window.scrollTo(0, scroll); else window.scrollTo(0, 0);
     pintar._ultima = location.hash;
@@ -585,7 +592,7 @@
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Avisos de simulacro para enviar por WhatsApp</h3><span class="sub">2 días hábiles antes</span></div>' + htmlWhatsApp(wa) + '</div>' +
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Atención requerida</h3><a href="#/avisos">Ver todos</a></div>' +
       (avisos.length ? avisos.slice(0, 8).map(htmlAviso).join('') : '<div class="vacio">Sin pendientes urgentes.</div>') + '</div></div>' +
-      '<div>' + htmlTareasPanel() + '<div class="tarjeta"><div class="tarjeta-cab"><h3>Próximos 14 días</h3><a href="#/calendario">Calendario</a></div>' +
+      '<div>' + htmlTareasPanel() + htmlActPanel() + '<div class="tarjeta"><div class="tarjeta-cab"><h3>Próximos 14 días</h3><a href="#/calendario">Calendario</a></div>' +
       (prox.length ? '<div class="lista">' + prox.map(x => x.h).join('') + '</div>' : '<div class="vacio">No hay eventos programados.</div>') + '</div></div></div>';
   }
 
@@ -603,7 +610,9 @@
     titulo('Avisos');
     const avisos = calcularAvisos(DB, hoyISO(), Datos.esDirectora());
     const pend = DB.pendientes.filter(p => !p.entregado);
-    return '<div class="tarjeta"><div class="tarjeta-cab"><h3>WhatsApp a clientes: avisos de simulacro</h3></div>' + htmlWhatsApp(avisosWhatsApp(DB)) + '</div>' +
+    const actVenc = actLista().filter(a => !a.realizada && a.fechaLimite && a.fechaLimite <= sumarDias(hoyISO(), 3)).sort((a, b) => a.fechaLimite.localeCompare(b.fechaLimite));
+    return (actVenc.length ? '<div class="tarjeta" style="border-top:3px solid var(--rojo)"><div class="tarjeta-cab"><h3>Actividades del equipo vencidas o por vencer</h3><a href="#/actividades">Ver todas</a></div>' + actVenc.map(htmlActFila).join('') + '</div>' : '') +
+      '<div class="tarjeta"><div class="tarjeta-cab"><h3>WhatsApp a clientes: avisos de simulacro</h3></div>' + htmlWhatsApp(avisosWhatsApp(DB)) + '</div>' +
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Plazos, pendientes y seguimiento</h3><span class="sub">' + avisos.length + ' avisos</span></div>' +
       (avisos.length ? avisos.map(htmlAviso).join('') : '<div class="vacio">Todo al día.</div>') + '</div>' +
       '<div class="tarjeta"><div class="tarjeta-cab"><h3>Documentos pendientes de entrega por los clientes</h3></div>' +
@@ -648,7 +657,7 @@
         const serv = DB.servicios.filter(s => s.inmuebleId === i.id && +s.ejercicio === estado.ejercicio);
         const av = promedio(serv.map(avance));
         return '<div class="fila clic" data-acc="ir" data-h="#/inmueble/' + i.id + '"><div class="crece"><b>' + esc(i.nombreComercial) + '</b> <span class="etiqueta borde" style="color:' + (i.riesgo === 'alto' ? 'var(--rojo)' : i.riesgo ? 'var(--verde)' : 'var(--ambar)') + '">Riesgo ' + esc(i.riesgo || 'por definir') + '</span><div class="sub">' + esc(i.direccion || '') + '</div><div class="chips" style="margin-top:5px">' + serv.map(s => etiquetaTipo(s.tipo)).join('') + '</div></div><div style="width:120px">' + barra(av) + '</div><div class="avance-num">' + av + '%</div></div>';
-      }).join('') : '<div class="vacio">Agregue el primer establecimiento de este cliente.</div>') + '</div></div>';
+      }).join('') : '<div class="vacio">Agregue el primer establecimiento de este cliente.</div>') + '</div></div>' + htmlFormatosCliente(c);
   }
 
   function selectorEjercicio() {
@@ -891,6 +900,314 @@
       (evs.length || ags.length ? '<div class="lista">' + evs.map(e => htmlEventoFila(e, true)).join('') + ags.map(htmlAgendaFila).join('') + '</div>' : '<div class="vacio">Sin eventos este día.</div>') +
       '<div style="margin-top:12px"><button class="btn sec" data-acc="nuevoAgenda" data-f="' + f + '">+ Otro evento en este día</button> <span class="sub">Reunión, visita, trámite…</span></div>' +
       (prog.length ? '<div class="campo" style="margin-top:14px"><label>Programar en este día</label><div style="display:flex;gap:8px"><select id="selProg" style="flex:1">' + prog.map(p => '<option value="' + p.s.id + '">' + esc(p.n) + '</option>').join('') + '</select><button class="btn acento" data-acc="programarDia" data-f="' + f + '">Programar</button></div><span class="ayuda">Solo aparecen los inmuebles con programa de simulacros o capacitaciones del ejercicio ' + f.slice(0, 4) + '.</span></div>' : ''));
+  }
+
+  /* ---------- Formatos llenados por cliente (Word y PDF) ---------- */
+  const formatosLlenados = () => (DB.documentos || []).filter(d => d.categoria === 'formatoCliente');
+  const formatosBase = () => (DB.documentos || []).filter(d => d.categoria === 'formatoGV' && /\.(pdf|docx)$/i.test(d.nombre)).sort((a, b) => a.nombre.localeCompare(b.nombre));
+  function htmlFormatosCliente(c) {
+    const l = formatosLlenados().filter(d => d.clienteId === c.id).sort((a, b) => String(b.actualizado || '').localeCompare(String(a.actualizado || '')));
+    return '<div class="tarjeta"><div class="tarjeta-cab"><h3>Formatos llenados (' + l.length + ')</h3><button class="btn sec" data-acc="llenarFormato" data-c="' + c.id + '">✎ Llenar un formato</button></div>' +
+      (l.length ? '<div class="lista">' + l.map(d => {
+        const i = d.inmuebleId ? porId('inmuebles', d.inmuebleId) : null;
+        return '<div class="fila" style="flex-wrap:wrap"><span style="font-size:20px">' + (d.tipo === 'pdf' ? '📄' : '📝') + '</span><div class="crece clic" data-acc="editarFormatoCli" data-id="' + d.id + '" style="min-width:180px"><b style="color:var(--azul)">' + esc(d.nombre) + '</b>' +
+          '<div class="sub">' + (i ? esc(i.nombreComercial) + ' · ' : '') + 'Guardado el ' + esc(fechaCorta(String(d.actualizado || d.fecha || '').slice(0, 10))) + (d.actualizadoPor ? ' por ' + esc(d.actualizadoPor) : '') + '</div></div>' +
+          '<span style="display:flex;gap:4px"><button class="btn sec chico" data-acc="editarFormatoCli" data-id="' + d.id + '">✎ Editar</button><button class="btn chico" data-acc="pdfFormatoCli" data-id="' + d.id + '">⬇ PDF</button><button class="btn-icono" data-acc="borrarFormatoCli" data-id="' + d.id + '" title="Eliminar">✕</button></span></div>';
+      }).join('') + '</div>' : '<div class="vacio">Ningún formato llenado. Use «✎ Llenar un formato».</div>') + '</div>';
+  }
+  /** Elegir formato, cliente y establecimiento; crea la copia del cliente y abre el editor. */
+  function dialogoLlenar(baseId, clienteId) {
+    const bases = formatosBase();
+    if (!bases.length) { toast('Aún no hay formatos en PDF o Word. Súbalos en «Formatos Grupo VIME».', true); return; }
+    const clientes = (DB.clientes || []).slice().sort((x, y) => nombreCli(x).localeCompare(nombreCli(y)));
+    const opt = (v, t, sel) => '<option value="' + esc(v) + '"' + (sel ? ' selected' : '') + '>' + esc(t) + '</option>';
+    abrirModal('Llenar formato para un cliente', '<form class="form" id="formLlenar">' +
+      '<div class="campo ancho"><label for="llBase">Formato *</label><select id="llBase">' + bases.map(b => opt(b.id, b.nombre.replace(/\.(pdf|docx)$/i, '') + ' (' + (/\.pdf$/i.test(b.nombre) ? 'PDF' : 'Word') + ')', b.id === baseId)).join('') + '</select></div>' +
+      '<div class="campo ancho"><label for="llCli">Cliente *</label><select id="llCli">' + opt('', '— Elija el cliente —') + clientes.map(c => opt(c.id, nombreCli(c), c.id === clienteId)).join('') + '</select></div>' +
+      '<div class="campo ancho"><label for="llInm">Establecimiento (opcional)</label><select id="llInm"></select></div>' +
+      '<div class="campo ancho"><label for="llNom">Nombre del documento</label><input id="llNom" maxlength="150"><span class="ayuda">Así aparecerá en el expediente del cliente y en el PDF descargado.</span></div>' +
+      '<div class="error-form" id="errLl" hidden></div><div class="form-pie"><button type="button" class="btn sec" data-acc="cerrarModal">Cancelar</button><button class="btn acento" type="submit">✎ Empezar a llenar</button></div></form>');
+    let nomTocado = false;
+    const poner = () => {
+      const cid = $('#llCli').value, inms = (DB.inmuebles || []).filter(i => i.clienteId === cid);
+      $('#llInm').innerHTML = opt('', inms.length ? '— Ninguno en particular —' : '— El cliente no tiene establecimientos —') + inms.map(i => opt(i.id, i.nombreComercial, inms.length === 1)).join('');
+      if (!nomTocado) { const b = porId('documentos', $('#llBase').value) || {}; const c = porId('clientes', cid); const i = porId('inmuebles', $('#llInm').value); $('#llNom').value = String(b.nombre || '').replace(/\.(pdf|docx)$/i, '') + (c ? ' - ' + (i ? i.nombreComercial : nombreCli(c)) : ''); }
+    };
+    $('#llNom').addEventListener('input', () => { nomTocado = true; });
+    ['#llBase', '#llCli', '#llInm'].forEach(k => $(k).addEventListener('change', e => { if (e.target.id === 'llCli') { const v = $('#llInm').value; poner(); $('#llInm').value = v && porId('inmuebles', v) && porId('inmuebles', v).clienteId === $('#llCli').value ? v : $('#llInm').value; } else if (!nomTocado) poner(); }));
+    poner();
+    $('#formLlenar').addEventListener('submit', async e => {
+      e.preventDefault();
+      const err = $('#errLl'), b = porId('documentos', $('#llBase').value), cid = $('#llCli').value, nombre = $('#llNom').value.trim();
+      if (!cid) { err.textContent = 'Elija el cliente.'; err.hidden = false; return; }
+      if (!nombre) { err.textContent = 'Escriba el nombre del documento.'; err.hidden = false; return; }
+      const btn = e.submitter || $('#formLlenar button[type=submit]'); btn.disabled = true; btn.textContent = 'Creando…';
+      try {
+        const g = await Datos.guardar('documentos', { categoria: 'formatoCliente', clienteId: cid, inmuebleId: $('#llInm').value, baseId: b.id, baseNombre: b.nombre, tipo: /\.pdf$/i.test(b.nombre) ? 'pdf' : 'docx', nombre, autor: Datos.usuario().nombre, fecha: hoyISO() });
+        DB = Datos.vista(); pintar();
+        editorFormato(g.id, true);
+      } catch (ex) { err.textContent = ex.message; err.hidden = false; btn.disabled = false; btn.textContent = '✎ Empezar a llenar'; }
+    });
+  }
+  /** Datos del cliente que se pueden insertar en el formato con un toque. */
+  function datosParaFormato(d) {
+    const c = porId('clientes', d.clienteId) || {}, i = d.inmuebleId ? (porId('inmuebles', d.inmuebleId) || {}) : {};
+    return [
+      ['Razón social', i.razonSocial || c.razonSocial], ['Nombre comercial', i.nombreComercial || c.nombreComercial], ['RFC', i.rfc || c.rfc],
+      ['Establecimiento', i.nombreComercial], ['Dirección', i.direccion], ['NRPC', i.nrpc], ['Contacto', i.contactoNombre], ['Teléfono', i.contactoTel],
+      ['Aforo', i.aforo ? String(i.aforo) : ''], ['m² de superficie', i.m2Superficie ? String(i.m2Superficie) : ''], ['m² de construcción', i.m2Construccion ? String(i.m2Construccion) : ''],
+      ['Fecha de hoy', fechaLarga(hoyISO()).replace(/^\S+ /, '')], ['Ciudad y fecha', 'Cuernavaca, Morelos, a ' + fechaLarga(hoyISO()).replace(/^\S+ /, '')]
+    ].filter(x => x[1]);
+  }
+  async function editorFormato(id, nuevo) {
+    let d = porId('documentos', id); if (!d) return;
+    const base = porId('documentos', d.baseId);
+    const pdf = d.tipo === 'pdf', datosCli = datosParaFormato(d);
+    abrirModal(d.nombre, '<div class="ef-barra">' +
+      '<select id="efDato" title="Insertar un dato del cliente donde está el cursor"><option value="">＋ Insertar dato del cliente…</option>' + datosCli.map((x, k) => '<option value="' + k + '">' + esc(x[0]) + ': ' + esc(String(x[1]).slice(0, 40)) + '</option>').join('') + '</select>' +
+      (pdf ? '<button type="button" class="btn sec chico" id="efTexto" title="Toque después el lugar de la hoja donde va el texto">＋ Texto</button><button type="button" class="btn sec chico" id="efMenos" title="Letra más chica (cuadro de texto seleccionado)">A−</button><button type="button" class="btn sec chico" id="efMas" title="Letra más grande (cuadro de texto seleccionado)">A+</button>' : '') +
+      '<span class="crece"></span><span class="sub" id="efEstado"></span><button type="button" class="btn sec chico" id="efPdf" disabled>⬇ Descargar PDF</button><button type="button" class="btn chico" id="efGuardar" disabled>💾 Guardar</button></div>' +
+      '<p class="ef-ayuda">' + (pdf ? 'Escriba en los campos amarillos (si el PDF los tiene) o use «＋ Texto» y toque el lugar de la hoja. Arrastre ✥ para mover un texto.' : 'Toque cualquier texto de la hoja para cambiarlo, como en Word. «Insertar dato del cliente» lo escribe donde está el cursor.') + '</p>' +
+      '<div class="ef-principal' + (pdf ? '' : ' word') + '" id="efCaja"><div class="vacio" style="margin:auto">Abriendo el formato…</div></div>');
+    const modal = document.querySelector('.modal'); modal.classList.add('ancha', 'editor');
+    const caja = $('#efCaja'), est = $('#efEstado');
+    let ed = null, sucio = false, ocupado = false;
+    const marcar = () => { sucio = true; est.textContent = 'Cambios sin guardar'; };
+    estado.antesDeCerrar = () => !sucio || confirm('Hay cambios sin guardar en «' + d.nombre + '». ¿Cerrar sin guardar?');
+    estado.alCerrarModal = () => { if (ed) ed.cerrar(); };
+    try {
+      if (!base) throw new Error('El formato original ya no está en «Formatos Grupo VIME».');
+      if (pdf) {
+        const b = await Datos.obtenerArchivo(base); if (!b) throw new Error('No se pudo obtener el PDF original.');
+        ed = await EditorFormatos.abrir(caja, { tipo: 'pdf', base: await b.arrayBuffer(), datos: d.llenado ? JSON.parse(d.llenado) : null, alCambiar: marcar });
+        if (!ed.hayCampos && !(d.llenado && JSON.parse(d.llenado).textos.length)) est.textContent = 'Este PDF no tiene campos: use «＋ Texto»';
+      } else {
+        let html = null;
+        if (d.driveId || d.url) { const b = await Datos.obtenerArchivo(d); if (b) html = await b.text(); }
+        const b = html ? null : await Datos.obtenerArchivo(base);
+        if (!html && !b) throw new Error('No se pudo obtener el Word original.');
+        ed = await EditorFormatos.abrir(caja, { tipo: 'docx', base: b, html, alCambiar: marcar });
+      }
+    } catch (ex) { if (caja.isConnected) caja.innerHTML = '<div class="error-form" style="margin:12px">No se pudo abrir el formato: ' + esc(ex.message) + '</div>'; return; }
+    if (!caja.isConnected) return;
+    $('#efGuardar').disabled = false; $('#efPdf').disabled = false;
+    $('#efDato').addEventListener('change', e => {
+      const x = datosCli[+e.target.value]; e.target.value = ''; if (!x) return;
+      if (!ed.insertar(x[1])) toast(pdf ? 'Primero toque el campo o cuadro de texto donde va el dato.' : 'Primero toque en la hoja el lugar donde va el dato.', true);
+    });
+    if (pdf) {
+      $('#efTexto').addEventListener('click', () => { ed.colocarTexto(true); toast('Toque el lugar de la hoja donde va el texto'); });
+      $('#efMenos').addEventListener('click', () => { if (!ed.tamano(-1)) toast('Primero toque un cuadro de texto.', true); });
+      $('#efMas').addEventListener('click', () => { if (!ed.tamano(1)) toast('Primero toque un cuadro de texto.', true); });
+    }
+    async function guardarFormato() {
+      if (ocupado) return false; ocupado = true;
+      const btn = $('#efGuardar'); btn.disabled = true; btn.textContent = 'Guardando…';
+      try {
+        let cambios;
+        if (pdf) cambios = { llenado: JSON.stringify(ed.datos()) };
+        else {
+          const nombreArch = d.nombre.replace(/[\\/:*?"<>|]/g, ' ').slice(0, 120) + '.html';
+          const cli = porId('clientes', d.clienteId) || {};
+          const up = await Datos.subirArchivo(new File([ed.html()], nombreArch, { type: 'text/html' }), [nombreCli(cli), 'Formatos llenados'], d.driveId || '');
+          cambios = { url: up.url, driveId: up.driveId || '' };
+        }
+        d = await guardar('documentos', Object.assign({}, porId('documentos', d.id) || d, cambios));
+        sucio = false; est.textContent = 'Guardado ✓'; toast('Formato guardado en el expediente del cliente');
+        return true;
+      } catch (ex) { est.textContent = 'No se guardó'; return false; }
+      finally { ocupado = false; if (btn.isConnected) { btn.disabled = false; btn.textContent = '💾 Guardar'; } }
+    }
+    $('#efGuardar').addEventListener('click', guardarFormato);
+    $('#efPdf').addEventListener('click', async () => {
+      const btn = $('#efPdf'); btn.disabled = true; btn.textContent = 'Generando PDF…';
+      try {
+        if (sucio && confirm('¿Guardar también los cambios en el expediente del cliente?')) await guardarFormato();
+        descargar(await ed.pdf(), nombreArchivoPdf(d.nombre));
+      } catch (ex) { toast('No se pudo generar el PDF: ' + ex.message, true); }
+      finally { if (btn.isConnected) { btn.disabled = false; btn.textContent = '⬇ Descargar PDF'; } }
+    });
+    if (nuevo && !est.textContent) est.textContent = 'Nuevo: llénelo y guarde';
+  }
+  const nombreArchivoPdf = n => String(n || 'formato').replace(/[\\/:*?"<>|]/g, ' ').trim().slice(0, 140) + '.pdf';
+  async function pdfFormatoCli(id) {
+    const d = porId('documentos', id); if (!d) return;
+    const base = porId('documentos', d.baseId);
+    try {
+      sinc('Generando PDF…');
+      if (!base) throw new Error('El formato original ya no está en «Formatos Grupo VIME».');
+      let o;
+      if (d.tipo === 'pdf') { const b = await Datos.obtenerArchivo(base); if (!b) throw new Error('No se pudo obtener el PDF original.'); o = { tipo: 'pdf', base: await b.arrayBuffer(), datos: d.llenado ? JSON.parse(d.llenado) : null }; }
+      else {
+        let html = null; if (d.driveId || d.url) { const b = await Datos.obtenerArchivo(d); if (b) html = await b.text(); }
+        o = { tipo: 'docx', html, base: html ? null : await Datos.obtenerArchivo(base) };
+        if (!o.html && !o.base) throw new Error('No se pudo obtener el Word original.');
+      }
+      descargar(await EditorFormatos.pdfDirecto(o), nombreArchivoPdf(d.nombre)); sinc('');
+    } catch (ex) { sinc(''); toast('No se pudo generar el PDF: ' + ex.message, true); }
+  }
+
+  /* ---------- Actividades del equipo (todos las ven; avisos a todo el equipo) ---------- */
+  const actLista = () => DB.actividades || [];
+  const nombreAsignado = id => id === 'equipo' ? 'Todo el equipo' : ((USUARIOS.find(u => u.id === id) || {}).nombre || 'Sin asignar');
+  const QUE_HIZO = { creada: 'creó la actividad', seguimiento: 'agregó un seguimiento', realizada: 'la marcó como realizada', reabierta: 'la marcó como NO realizada', editada: 'editó la actividad', evidencia: 'subió evidencia', asignada: 'la reasignó' };
+  function eventoAct(tipo, texto) { const u = Datos.usuario() || {}; return { id: Datos.nuevoId('h'), f: new Date().toISOString(), quien: u.nombre || '', quienId: u.id || '', tipo, texto: texto || '' }; }
+  const llaveVistoAct = () => 'cerebro_vime_visto_act_' + ((Datos.usuario() || {}).id || '');
+  function vistoAct() {
+    let v = ''; try { v = localStorage.getItem(llaveVistoAct()) || ''; } catch (e) { }
+    if (!v) { v = new Date(Date.now() - 7 * 864e5).toISOString(); try { localStorage.setItem(llaveVistoAct(), v); } catch (e) { } } // la primera vez: lo de la última semana
+    return v;
+  }
+  /** Lo que otras personas hicieron en las actividades y que yo aún no veo. */
+  function novedadesAct() {
+    const yo = (Datos.usuario() || {}).id, v = vistoAct();
+    return actLista().flatMap(a => (a.historial || []).map(h => ({ a, h }))).filter(x => x.h.quienId !== yo && String(x.h.f) > v).sort((x, y) => String(y.h.f).localeCompare(String(x.h.f)));
+  }
+  function entrarAct() {
+    if (!estado.enAct) { estado.actVistoAntes = vistoAct(); estado.enAct = true; }
+    try { localStorage.setItem(llaveVistoAct(), new Date().toISOString()); } catch (e) { }
+  }
+  const fechaHoraCorta = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString('es-MX', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }); };
+  function htmlActFila(a) {
+    const hoy = hoyISO(), venc = !a.realizada && a.fechaLimite && a.fechaLimite < hoy, cl = a.clienteId ? porId('clientes', a.clienteId) : null;
+    const nEv = (DB.documentos || []).filter(d => d.actividadId === a.id).length, nSeg = (a.historial || []).filter(h => h.tipo === 'seguimiento').length;
+    return '<div class="etapa tarea' + (a.realizada ? ' hecha' : '') + '"><input type="checkbox" data-cambio="actHecha" data-id="' + a.id + '"' + (a.realizada ? ' checked' : '') + ' title="Realizada" aria-label="Realizada">' +
+      '<span class="txt clic" data-acc="ir" data-h="#/actividad/' + a.id + '"><span class="tarea-txt">' + esc(a.titulo) + '</span>' +
+      (venc ? ' <span class="etiqueta" style="background:var(--rojo)">Vencida</span>' : !a.realizada && a.fechaLimite === hoy ? ' <span class="etiqueta" style="background:var(--ambar)">Vence hoy</span>' : '') +
+      '<br><span class="sub">👤 ' + esc(nombreAsignado(a.asignadoA)) + (a.fechaLimite ? ' · Límite: ' + esc(fechaCorta(a.fechaLimite)) : '') + (cl ? ' · ' + esc(nombreCli(cl)) : '') +
+      (nEv ? ' · 📎 ' + nEv : '') + (nSeg ? ' · 💬 ' + nSeg : '') + (a.realizada ? ' · ✓ Realizada el ' + esc(fechaCorta(a.realizada)) + (a.realizadaPor ? ' por ' + esc(a.realizadaPor) : '') : '') + '</span></span></div>';
+  }
+  function htmlNovedad(x, antes) {
+    const nuevo = x.h.quienId !== (Datos.usuario() || {}).id && String(x.h.f) > antes;
+    return '<div class="fila clic" data-acc="ir" data-h="#/actividad/' + x.a.id + '"><div class="crece"><b>' + esc(x.h.quien) + '</b> ' + (QUE_HIZO[x.h.tipo] || 'actualizó') + ' <b>«' + esc(x.a.titulo) + '»</b>' +
+      (x.h.texto ? '<div class="sub" style="white-space:pre-line">' + esc(x.h.texto.length > 160 ? x.h.texto.slice(0, 160) + '…' : x.h.texto) + '</div>' : '') + '<div class="sub">' + esc(fechaHoraCorta(x.h.f)) + '</div></div>' +
+      (nuevo ? '<span class="etiqueta" style="background:var(--naranja)">NUEVO</span>' : '') + '</div>';
+  }
+  function vistaActividades() {
+    titulo('Actividades del equipo'); entrarAct();
+    const yo = (Datos.usuario() || {}).id, f = estado.filtroAct || 'pendientes';
+    const todas = actLista(), pend = todas.filter(a => !a.realizada), hechas = todas.filter(a => a.realizada);
+    let l = f === 'todas' ? todas : f === 'realizadas' ? hechas : pend;
+    if (estado.actMias) l = l.filter(a => a.asignadoA === yo || a.asignadoA === 'equipo');
+    l = l.slice().sort((a, b) => (a.realizada ? 1 : 0) - (b.realizada ? 1 : 0) || (a.realizada ? String(b.realizada).localeCompare(String(a.realizada)) : String(a.fechaLimite || '9').localeCompare(String(b.fechaLimite || '9'))));
+    const feed = todas.flatMap(a => (a.historial || []).map(h => ({ a, h }))).sort((x, y) => String(y.h.f).localeCompare(String(x.h.f))).slice(0, 15);
+    const pest = [['pendientes', 'Pendientes (' + pend.length + ')'], ['realizadas', 'Realizadas (' + hechas.length + ')'], ['todas', 'Todas']];
+    return '<div class="rejilla dos"><div><div class="tarjeta"><div class="tarjeta-cab"><h2>Actividades del equipo</h2><button class="btn" data-acc="nuevaAct">+ Nueva actividad</button></div>' +
+      '<div class="pestanas" style="margin-bottom:6px">' + pest.map(p => '<button data-acc="filtroAct" data-f="' + p[0] + '" class="' + (p[0] === f ? 'activa' : '') + '">' + p[1] + '</button>').join('') + '</div>' +
+      '<label class="sub" style="display:flex;gap:6px;align-items:center;margin:4px 0 8px"><input type="checkbox" data-cambio="actMias"' + (estado.actMias ? ' checked' : '') + '> Solo las asignadas a mí</label>' +
+      (l.length ? l.map(htmlActFila).join('') : '<div class="vacio">' + (f === 'realizadas' ? 'Aún no hay actividades realizadas.' : 'No hay actividades pendientes.') + '</div>') + '</div></div>' +
+      '<div><div class="tarjeta"><div class="tarjeta-cab"><h3>Novedades del equipo</h3></div><p class="sub" style="margin-top:0">Cada actividad nueva, seguimiento y realización se avisa a todo el equipo aquí y por correo.</p>' +
+      (feed.length ? '<div class="lista">' + feed.map(x => htmlNovedad(x, estado.actVistoAntes)).join('') + '</div>' : '<div class="vacio">Sin movimientos todavía.</div>') + '</div></div></div>';
+  }
+  function vistaActividad(id) {
+    titulo('Actividad del equipo'); entrarAct();
+    const a = porId('actividades', id);
+    if (!a) return '<div class="vacio">Esta actividad ya no existe. <a href="#/actividades">Volver a Actividades</a></div>';
+    const hoy = hoyISO(), venc = !a.realizada && a.fechaLimite && a.fechaLimite < hoy, cl = a.clienteId ? porId('clientes', a.clienteId) : null;
+    const docs = (DB.documentos || []).filter(d => d.actividadId === a.id);
+    const dato = (t, v) => v ? '<div class="dato"><small>' + t + '</small><div>' + v + '</div></div>' : '';
+    return '<p style="margin:0 0 10px"><a href="#/actividades">← Actividades del equipo</a></p>' +
+      '<div class="tarjeta" style="border-top:3px solid ' + (a.realizada ? 'var(--verde)' : venc ? 'var(--rojo)' : 'var(--ambar)') + '"><div class="tarjeta-cab"><h2>' + esc(a.titulo) + ' <span class="etiqueta" style="background:' + (a.realizada ? 'var(--verde)' : venc ? 'var(--rojo)' : 'var(--ambar)') + '">' + (a.realizada ? 'Realizada' : venc ? 'Vencida' : 'Pendiente') + '</span></h2>' +
+      '<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec chico" data-acc="editarAct" data-id="' + a.id + '">Editar</button>' +
+      (a.realizada ? '<button class="btn sec chico" data-acc="reabrirAct" data-id="' + a.id + '">Marcar como NO realizada</button>' : '<button class="btn chico" data-acc="realizarAct" data-id="' + a.id + '">✓ Marcar como realizada</button>') + '</div></div>' +
+      '<div class="datos">' + dato('Asignada a', esc(nombreAsignado(a.asignadoA))) + dato('Fecha límite', a.fechaLimite ? esc(fechaLarga(a.fechaLimite)) : 'Sin fecha') +
+      dato('Cliente', cl ? '<a href="#/cliente/' + cl.id + '">' + esc(nombreCli(cl)) + '</a>' : '') + dato('Creada por', esc((a.creadoPor || '') + (a.creado ? ' · ' + fechaHoraCorta(a.creado) : ''))) +
+      dato('Realizada', a.realizada ? esc(fechaLarga(a.realizada) + (a.realizadaPor ? ' · ' + a.realizadaPor : '')) : '') + '</div>' +
+      (a.descripcion ? '<p style="white-space:pre-line;margin:12px 0 0">' + esc(a.descripcion) + '</p>' : '') +
+      (a.observaciones ? '<div style="margin-top:12px;background:var(--fondo);border-radius:8px;padding:10px 12px"><b>Observaciones</b><div style="white-space:pre-line">' + esc(a.observaciones) + '</div></div>' : '') + '</div>' +
+      '<div class="rejilla dos"><div class="tarjeta"><div class="tarjeta-cab"><h3>Seguimiento</h3></div>' +
+      '<div class="campo"><textarea id="txtSegAct" rows="3" placeholder="Escriba un avance, comentario o pendiente…"></textarea></div><div style="text-align:right;margin:8px 0 12px"><button class="btn" data-acc="segAct" data-id="' + a.id + '">Agregar seguimiento</button></div>' +
+      ((a.historial || []).length ? '<div class="lista">' + a.historial.slice().reverse().map(h => '<div class="fila"><div class="crece"><b>' + esc(h.quien) + '</b> ' + (QUE_HIZO[h.tipo] || 'actualizó') + (h.texto ? '<div style="white-space:pre-line;margin-top:2px">' + esc(h.texto) + '</div>' : '') + '<div class="sub">' + esc(fechaHoraCorta(h.f)) + '</div></div></div>').join('') + '</div>' : '') + '</div>' +
+      '<div class="tarjeta"><div class="tarjeta-cab"><h3>Evidencias (' + docs.length + ')</h3><button class="btn sec chico" data-acc="evidAct" data-id="' + a.id + '">⬆ Subir evidencia</button></div>' +
+      (docs.length ? '<div class="lista">' + docs.map(d => '<div class="fila"><div class="crece">' + enlaceDoc(d) + '<div class="sub">' + esc(fechaCorta(d.fecha)) + ' · ' + esc(d.autor || '') + '</div></div><button class="btn-icono" data-acc="borrarDoc" data-id="' + d.id + '" title="Quitar">✕</button></div>').join('') + '</div>' : '<div class="vacio">Sin evidencias. Suba fotos, PDF, Word o Excel.</div>') + '</div></div>';
+  }
+  function htmlActPanel() {
+    const yo = (Datos.usuario() || {}).id, hoy = hoyISO();
+    const mias = actLista().filter(a => !a.realizada && (a.asignadoA === yo || a.asignadoA === 'equipo')).sort((a, b) => String(a.fechaLimite || '9').localeCompare(String(b.fechaLimite || '9')));
+    const nov = novedadesAct().length;
+    return '<div class="tarjeta"><div class="tarjeta-cab"><h3>Mis actividades del equipo</h3><a href="#/actividades">' + (nov ? nov + ' novedad' + (nov === 1 ? '' : 'es') : 'Ver todas') + '</a></div>' +
+      (mias.length ? mias.slice(0, 6).map(htmlActFila).join('') + (mias.length > 6 ? '<div class="sub" style="margin-top:6px">y ' + (mias.length - 6) + ' más…</div>' : '') : '<div class="vacio">No tiene actividades pendientes.' + (mias.length ? '' : '') + '</div>') + '</div>';
+  }
+  function formActividad(a) {
+    const clientes = (DB.clientes || []).slice().sort((x, y) => nombreCli(x).localeCompare(nombreCli(y)));
+    const campos = [
+      { k: 'titulo', t: 'Actividad', req: true, ancho: true, ayuda: 'Por ejemplo: Entregar PIPC a Hotel Jardín, actualizar directorio de brigadas.' },
+      { k: 'asignadoA', t: 'Persona asignada', tipo: 'select', req: true, opciones: USUARIOS.map(u => ({ v: u.id, t: u.nombre + ' (' + u.rol + ')' })).concat({ v: 'equipo', t: 'Todo el equipo' }) },
+      { k: 'fechaLimite', t: 'Fecha límite', tipo: 'date' },
+      { k: 'clienteId', t: 'Cliente (opcional)', tipo: 'select', opciones: [{ v: '', t: '— Ninguno —' }].concat(clientes.map(c => ({ v: c.id, t: nombreCli(c) }))), ancho: true },
+      { k: 'descripcion', t: 'Descripción e instrucciones', tipo: 'textarea', ancho: true }
+    ];
+    const val = a || { asignadoA: (Datos.usuario() || {}).id, fechaLimite: '' };
+    formulario(a ? 'Editar actividad' : 'Nueva actividad del equipo', campos, val, async d => {
+      let ev;
+      if (!a) ev = eventoAct('creada', 'Asignada a ' + nombreAsignado(d.asignadoA) + (d.fechaLimite ? ' · límite ' + fechaCorta(d.fechaLimite) : ''));
+      else if (d.asignadoA !== a.asignadoA) ev = eventoAct('asignada', 'Ahora la tiene: ' + nombreAsignado(d.asignadoA));
+      else {
+        const cambios = [['titulo', 'actividad'], ['fechaLimite', 'fecha límite'], ['descripcion', 'descripción'], ['clienteId', 'cliente']].filter(x => String(d[x[0]] || '') !== String(a[x[0]] || '')).map(x => x[1]);
+        if (!cambios.length) return;
+        ev = eventoAct('editada', 'Cambió: ' + cambios.join(', ') + (d.fechaLimite !== a.fechaLimite && d.fechaLimite ? ' (nueva fecha límite ' + fechaCorta(d.fechaLimite) + ')' : ''));
+      }
+      const g = await guardar('actividades', Object.assign({ realizada: '', observaciones: '' }, a || {}, d, { historial: ((a && a.historial) || []).concat(ev) }), a ? 'Actividad actualizada · se avisó al equipo' : 'Actividad creada · se avisó al equipo');
+      if (!a && g) location.hash = '#/actividad/' + g.id;
+    }, a ? { borrar: async () => {
+      for (const d of (DB.documentos || []).filter(x => x.actividadId === a.id)) await Datos.borrar('documentos', d.id);
+      await borrar('actividades', a.id, 'Actividad eliminada'); location.hash = '#/actividades';
+    }, borrarPregunta: '¿Eliminar la actividad «' + a.titulo + '» con su seguimiento? No se puede deshacer.' } : {});
+  }
+  /** Sube archivos como evidencia de la actividad. Devuelve cuántos se subieron. */
+  async function subirEvidencias(a, archivos, avance) {
+    let n = 0;
+    for (const f of archivos) {
+      if (avance) avance(++n, archivos.length);
+      const up = await Datos.subirArchivo(f, ['Actividades del equipo', String(a.titulo).slice(0, 60)]);
+      await Datos.guardar('documentos', { categoria: 'evidenciaActividad', actividadId: a.id, nombre: up.nombre, url: up.url, driveId: up.driveId || '', autor: Datos.usuario().nombre, fecha: hoyISO() });
+    }
+    DB = Datos.vista();
+    return n;
+  }
+  function dialogoRealizada(a) {
+    abrirModal('Marcar como realizada', '<form class="form" id="formReal"><div class="campo ancho"><label>Actividad</label><b>' + esc(a.titulo) + '</b></div>' +
+      '<div class="campo ancho"><label for="realObs">Observaciones (opcional)</label><textarea id="realObs" rows="3" placeholder="Cómo se realizó, pendientes, comentarios…">' + esc(a.observaciones || '') + '</textarea></div>' +
+      '<div class="campo ancho"><label for="realArch">Evidencia de su realización (opcional)</label><input type="file" id="realArch" multiple accept=".pdf,.docx,.xlsx,image/*"><span class="ayuda">Fotos, PDF, Word o Excel. Puede elegir varios.</span></div>' +
+      '<div class="error-form" id="errReal" hidden></div><div class="form-pie"><button type="button" class="btn sec" data-acc="cerrarModal">Cancelar</button><button class="btn" type="submit">✓ Marcar como realizada</button></div></form>');
+    let ocupado = false;
+    $('#formReal').addEventListener('submit', async e => {
+      e.preventDefault(); if (ocupado) return; ocupado = true;
+      const btn = e.submitter || $('#formReal button[type=submit]'), obs = $('#realObs').value.trim(), archivos = Array.from($('#realArch').files);
+      btn.disabled = true;
+      try {
+        const n = await subirEvidencias(a, archivos, (k, t) => { btn.textContent = 'Subiendo evidencia ' + k + ' de ' + t + '…'; });
+        btn.textContent = 'Guardando…';
+        const act = porId('actividades', a.id) || a;
+        await guardar('actividades', Object.assign({}, act, { realizada: hoyISO(), realizadaPor: Datos.usuario().nombre, observaciones: obs, historial: (act.historial || []).concat(eventoAct('realizada', [obs, n ? n + ' evidencia(s) adjunta(s)' : ''].filter(Boolean).join('\n'))) }), 'Actividad realizada · se avisó al equipo');
+        estado.antesDeCerrar = null; cerrarModal();
+      } catch (ex) { const err = $('#errReal'); if (err) { err.textContent = ex.message; err.hidden = false; } btn.disabled = false; btn.textContent = '✓ Marcar como realizada'; refrescarDB(); }
+      finally { ocupado = false; }
+    });
+  }
+  async function reabrirAct(a) {
+    const motivo = prompt('¿Por qué se marca como NO realizada? (opcional)', '');
+    if (motivo === null) return;
+    await guardar('actividades', Object.assign({}, a, { realizada: '', realizadaPor: '', historial: (a.historial || []).concat(eventoAct('reabierta', motivo.trim())) }), 'Actividad marcada como no realizada · se avisó al equipo').catch(() => { });
+  }
+  function dialogoEvidencia(a) {
+    abrirModal('Subir evidencia', '<form class="form" id="formEvid"><div class="campo ancho"><label>Actividad</label><b>' + esc(a.titulo) + '</b></div>' +
+      '<div class="campo ancho"><label for="evidArch">Archivos *</label><input type="file" id="evidArch" multiple accept=".pdf,.docx,.xlsx,image/*" required><span class="ayuda">Fotos, PDF, Word o Excel.</span></div>' +
+      '<div class="campo ancho"><label for="evidNota">Nota (opcional)</label><input id="evidNota" maxlength="200"></div>' +
+      '<div class="error-form" id="errEvid" hidden></div><div class="form-pie"><button type="button" class="btn sec" data-acc="cerrarModal">Cancelar</button><button class="btn" type="submit">⬆ Subir</button></div></form>');
+    let ocupado = false;
+    $('#formEvid').addEventListener('submit', async e => {
+      e.preventDefault(); if (ocupado) return;
+      const archivos = Array.from($('#evidArch').files); if (!archivos.length) return;
+      ocupado = true; const btn = e.submitter || $('#formEvid button[type=submit]'); btn.disabled = true;
+      try {
+        await subirEvidencias(a, archivos, (k, t) => { btn.textContent = 'Subiendo ' + k + ' de ' + t + '…'; });
+        const act = porId('actividades', a.id) || a, nota = $('#evidNota').value.trim();
+        await guardar('actividades', Object.assign({}, act, { historial: (act.historial || []).concat(eventoAct('evidencia', archivos.map(f => f.name).join(', ') + (nota ? '\n' + nota : ''))) }), 'Evidencia subida · se avisó al equipo');
+        cerrarModal();
+      } catch (ex) { const err = $('#errEvid'); if (err) { err.textContent = ex.message; err.hidden = false; } btn.disabled = false; btn.textContent = '⬆ Subir'; refrescarDB(); }
+      finally { ocupado = false; }
+    });
   }
 
   /* ---------- Tareas (solo Directora) ---------- */
@@ -1224,10 +1541,10 @@
       if (f && !(d.codigo + ' ' + d.nombre + ' ' + d.grupo).toLowerCase().includes(f)) return;
       if (d.grupo !== grupo) { grupo = d.grupo; h += '<h3 style="margin:18px 0 4px;border-bottom:2px solid var(--dorado);padding-bottom:4px">' + esc(grupo) + '</h3>'; }
       h += '<div class="fila" style="flex-wrap:wrap"><div class="crece" style="min-width:220px"><b>' + esc(d.nombre) + '</b><div class="sub">' + esc(d.codigo) + '</div></div>' +
-        d.archivos.map(a => { const t = esc(NOMBRE_TIPO[tipoFormato(a.nombre)] || 'archivo'); return '<span style="display:flex;gap:4px"><button class="btn sec chico" data-acc="verDoc" data-id="' + esc(a.id) + '">👁 Ver ' + t + '</button><button class="btn chico" data-acc="bajarFormato" data-id="' + esc(a.id) + '" title="Descargar ' + esc(a.nombre) + '">⬇ ' + t + '</button>' + (dir ? '<button class="btn-icono" data-acc="quitarFormato" data-id="' + esc(a.id) + '" title="Quitar ' + esc(a.nombre) + '">✕</button>' : '') + '</span>'; }).join('') + '</div>';
+        d.archivos.map(a => { const t = esc(NOMBRE_TIPO[tipoFormato(a.nombre)] || 'archivo'); return '<span style="display:flex;gap:4px"><button class="btn sec chico" data-acc="verDoc" data-id="' + esc(a.id) + '">👁 Ver ' + t + '</button><button class="btn chico" data-acc="bajarFormato" data-id="' + esc(a.id) + '" title="Descargar ' + esc(a.nombre) + '">⬇ ' + t + '</button>' + (/^(pdf|docx)$/.test(tipoFormato(a.nombre)) ? '<button class="btn acento chico" data-acc="llenarFormato" data-id="' + esc(a.id) + '" title="Llenar este formato para un cliente y descargarlo en PDF">✎ Llenar</button>' : '') + (dir ? '<button class="btn-icono" data-acc="quitarFormato" data-id="' + esc(a.id) + '" title="Quitar ' + esc(a.nombre) + '">✕</button>' : '') + '</span>'; }).join('') + '</div>';
     });
     return '<div class="tarjeta"><div class="tarjeta-cab"><h2>Formatos Grupo VIME</h2><div style="display:flex;gap:8px;flex-wrap:wrap"><input class="buscador" id="buscarFormato" placeholder="Buscar formato o clave…" value="' + esc(estado.filtroFormatos || '') + '">' + (dir ? '<button class="btn" data-acc="subirFormatos">⬆ Subir formatos</button>' : '') + '</div></div>' +
-      '<p class="sub">🔒 Solo se abren con clave. «Ver» los muestra en pantalla; solo se descargan con «⬇».</p>' + (h || '<div class="vacio">' + (f ? 'Ningún formato coincide.' : 'Aún no hay formatos.' + (dir ? ' Use «⬆ Subir formatos».' : '')) + '</div>') + '</div>';
+      '<p class="sub">🔒 Solo se abren con clave. «Ver» los muestra en pantalla; solo se descargan con «⬇». Con «✎ Llenar» se llena el formato para un cliente, se guarda en su expediente y se descarga en PDF.</p>' + (h || '<div class="vacio">' + (f ? 'Ningún formato coincide.' : 'Aún no hay formatos.' + (dir ? ' Use «⬆ Subir formatos».' : '')) + '</div>') + '</div>';
   }
 
   /* ---------- Guion y cronología (formato oficial) ---------- */
@@ -1482,6 +1799,23 @@
     cerrarModal, recargar: () => cargarTodo(true),
     ir: el => { location.hash = el.dataset.h; },
     irPagos: () => { estado.pestanaServicio = 'pagos'; },
+    llenarFormato: el => dialogoLlenar(el.dataset.id, el.dataset.c),
+    editarFormatoCli: el => editorFormato(el.dataset.id),
+    pdfFormatoCli: el => pdfFormatoCli(el.dataset.id),
+    borrarFormatoCli: async el => { const d = porId('documentos', el.dataset.id); if (d && confirm('¿Eliminar «' + d.nombre + '» del expediente del cliente? Lo llenado se pierde.')) await borrar('documentos', d.id, 'Formato eliminado').catch(() => { }); },
+    nuevaAct: () => formActividad(),
+    editarAct: el => { const a = porId('actividades', el.dataset.id); if (a) formActividad(a); },
+    filtroAct: el => { estado.filtroAct = el.dataset.f; pintar(); },
+    realizarAct: el => { const a = porId('actividades', el.dataset.id); if (a) dialogoRealizada(a); },
+    reabrirAct: el => { const a = porId('actividades', el.dataset.id); if (a) reabrirAct(a); },
+    evidAct: el => { const a = porId('actividades', el.dataset.id); if (a) dialogoEvidencia(a); },
+    segAct: async el => {
+      const a = porId('actividades', el.dataset.id), t = $('#txtSegAct'); if (!a || !t) return;
+      const texto = t.value.trim(); if (!texto) { t.focus(); return; }
+      el.disabled = true;
+      try { await guardar('actividades', Object.assign({}, a, { historial: (a.historial || []).concat(eventoAct('seguimiento', texto)) }), 'Seguimiento agregado · se avisó al equipo'); const t2 = $('#txtSegAct'); if (t2) t2.value = ''; }
+      catch (e) { } finally { el.disabled = false; }
+    },
     diaTareas: el => { const d = +el.dataset.d; estado.diaTareas = d ? sumarDias(estado.diaTareas || hoyISO(), d) : hoyISO(); pintar(); },
     tareaEditar: el => { const t = porId('tareas', el.dataset.id); if (t) formTarea(t); },
     tareaBorrar: async el => { const t = porId('tareas', el.dataset.id); if (t && confirm('¿Eliminar la tarea «' + t.texto + '»?')) await borrar('tareas', t.id, 'Tarea eliminada').catch(() => { }); },
@@ -2376,6 +2710,12 @@
     resCampo: async el => { await cambiarResolucion(el.dataset.id, el.dataset.r, { [el.dataset.campo]: el.checked ? hoyISO() : '' }); },
     resFecha: async el => { if (el.value) await cambiarResolucion(el.dataset.id, el.dataset.r, { [el.dataset.campo]: el.value }); },
     avanceStps: async el => { const s = servicio(el.dataset.id); await guardar('servicios', Object.assign({}, s, { datos: Object.assign({}, s.datos, { avance: +el.value }) })); },
+    actHecha: el => {
+      const a = porId('actividades', el.dataset.id); if (!a) return;
+      el.checked = !el.checked; // se confirma en el cuadro de diálogo
+      if (a.realizada) reabrirAct(a); else dialogoRealizada(a);
+    },
+    actMias: el => { estado.actMias = el.checked; pintar(); },
     tarea: async el => { const t = porId('tareas', el.dataset.id); if (t) await guardar('tareas', Object.assign({}, t, { hecha: el.checked ? hoyISO() : '' }), el.checked ? 'Tarea realizada ✓' : '').catch(() => { el.checked = !el.checked; }); },
     pendiente: async el => { const p = porId('pendientes', el.dataset.id); await guardar('pendientes', Object.assign({}, p, { entregado: el.checked ? hoyISO() : '' })); }
   };

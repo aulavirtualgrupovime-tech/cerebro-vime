@@ -256,10 +256,10 @@ const Docs = (() => {
   }
 
   /* ======================= Visor de .docx ======================= */
-  async function verDocx(blob, contenedor) {
+  async function verDocx(blob, contenedor, extra) {
     const V = await libVisor();
     contenedor.innerHTML = '';
-    await V.renderAsync(blob, contenedor, null, { inWrapper: true, ignoreWidth: false, ignoreHeight: false, breakPages: true, renderHeaders: true, renderFooters: true });
+    await V.renderAsync(blob, contenedor, null, Object.assign({ inWrapper: true, ignoreWidth: false, ignoreHeight: false, breakPages: true, renderHeaders: true, renderFooters: true }, extra || {}));
   }
 
   return { galeria, opciones, nombreLogo, logoSrc, guion, reporte, verDocx, ESTRUCTURA, INSTALACIONES, FENOMENOS, cargar, LIB };

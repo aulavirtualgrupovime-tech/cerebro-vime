@@ -159,6 +159,28 @@ table.tabla { width: 100%; border-collapse: collapse; font-size: 13px; }
 .modal select, .modal input, .modal textarea { max-width: 100%; min-width: 0; }
 .modal { background: #fff; border-radius: 12px; width: min(680px, 100%); min-width: 0; max-height: 92vh; display: flex; flex-direction: column; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); }
 .modal.ancha { width: min(1120px, 100%); }
+.modal.editor { width: min(1180px, 100%); height: 94vh; max-height: 94vh; }
+.modal.editor .modal-cuerpo { flex: 1; display: flex; flex-direction: column; padding: 10px 12px; overflow: hidden; }
+.ef-barra { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.ef-barra select { font: inherit; font-size: 13px; border: 1px solid #CDD5DF; border-radius: 6px; padding: 5px 6px; max-width: 260px; }
+.ef-ayuda { font-size: 12px; color: var(--gris); margin: 0 0 6px; }
+.ef-principal { flex: 1; overflow: auto; background: #E9ECF1; border-radius: 8px; padding: 12px 0; -webkit-overflow-scrolling: touch; }
+.ef-principal.word { padding: 0; overflow: hidden; display: flex; }
+.ef-hoja { position: relative; margin: 0 auto 14px; box-shadow: 0 1px 6px rgba(0,0,0,.22); background: #fff; }
+.ef-hoja canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ef-capa { position: absolute; inset: 0; }
+.ef-colocar .ef-capa { cursor: crosshair; outline: 2px dashed var(--naranja); outline-offset: -2px; }
+.ef-campo { position: absolute; box-sizing: border-box; margin: 0; padding: 0 2px; border: 1px solid rgba(19,108,168,.45); background: rgba(255,228,140,.38); font-family: Helvetica, Arial, sans-serif; color: #000; border-radius: 2px; resize: none; line-height: 1.15; }
+.ef-campo:focus { outline: 2px solid var(--azul); background: rgba(255,255,255,.85); }
+.ef-campo.casilla, .ef-campo.opcion { accent-color: var(--marino); padding: 0; }
+.ef-campo.lista { padding: 0 1px; line-height: 1; appearance: auto; }
+.ef-texto { position: absolute; display: flex; align-items: flex-start; }
+.ef-texto textarea { margin: 0; padding: 0 2px; border: 1px dashed var(--azul); background: rgba(255,255,255,.55); font-family: Helvetica, Arial, sans-serif; line-height: 1.2; color: #000; resize: none; overflow: hidden; box-sizing: content-box; min-width: 30px; }
+.ef-texto textarea:focus { outline: 2px solid var(--azul); background: rgba(255,255,255,.9); }
+.ef-mover, .ef-quitar { position: absolute; top: -2px; width: 22px; height: 22px; border-radius: 50%; border: 0; display: grid; place-items: center; font-size: 12px; cursor: pointer; opacity: .25; touch-action: none; }
+.ef-mover { left: -25px; background: var(--azul); color: #fff; cursor: move; }
+.ef-quitar { right: -25px; background: var(--rojo); color: #fff; }
+.ef-texto:hover .ef-mover, .ef-texto:hover .ef-quitar, .ef-texto:focus-within .ef-mover, .ef-texto:focus-within .ef-quitar { opacity: 1; }
 .modal-cab { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 3px solid var(--dorado); }
 .modal-cab h3 { margin: 0; }
 .modal-cuerpo { padding: 18px; overflow-y: auto; }
